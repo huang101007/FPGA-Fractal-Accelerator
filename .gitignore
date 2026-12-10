@@ -1,0 +1,42 @@
+# Vivado - Generated directories
+.Xil/
+*.cache/
+*.gen/
+*.hw/
+*.runs/
+*.sim/
+*.ip_user_files/
+*.webtalk/
+
+# Vivado - Logs and temporary files
+*.log
+*.jou
+*.str
+*.backup
+*.tmp
+
+# Simulation
+xsim.dir/
+*.wdb
+*.vcd
+
+# Build outputs
+*.bit
+*.bin
+*.dcp
+*.ltx
+*.xsa
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# macOS
+.DS_Store
