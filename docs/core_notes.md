@@ -27,32 +27,46 @@
 
 兩個 Q4.20 相乘會有 40 位小數，要右移 20 位才變回來。**先相減、最後才右移**；如果先各自右移再相減，結果會差一點點，累積後次數就可能不同（測資 `cx=-1457521, cy=20971` 會從 46 變成 45）。
 
-## 介面
+## 核心怎麼運作
 
-| 訊號 | 方向 | 說明 |
+埠和封包格式以規格 I4.6、I2 為準，這裡只記做法。
+
+| 狀態 | 做什麼 | 下一步 |
 |---|---|---|
-| `max_iter[15:0]` | in | 最大迭代次數，至少為 1，收任務時存下來 |
-| `task_valid` / `task_ready` | in / out | 任務握手 |
-| `task_data[79:0]` | in | `{pixel_id[31:0], cx[23:0], cy[23:0]}`，同 A 的 `task_scheduler` |
-| `result_valid` / `result_ready` | out / in | 結果握手 |
-| `result_data[47:0]` | out | `{pixel_id[31:0], iteration_count[15:0]}`，**格式待與 C 確認** |
+| IDLE | 等任務，接單時存下 ID、座標、上限，x、y、n 歸零 | CHECK |
+| CHECK | n 到上限就結束，否則算 x²、y²、xy | OUTPUT 或 TEST |
+| TEST | x² + y² > 4 就結束 | OUTPUT 或 UPDATE |
+| UPDATE | 一起更新 x、y，n 加 1 | CHECK |
+| OUTPUT | 拿著結果等，被收走才回 IDLE | IDLE |
 
-`cx`、`cy` 必須在 −3 到 3 之間，超出時內部可能溢位。
+`computing` 在 CHECK、TEST、UPDATE 時為 1，A 用它計算核心忙了多久。
 
-算 n 次的像素，從收下任務到結果出現要 n + 1 個 clock。
+### 要花幾拍
+
+從接單到結果第一次出現：
+
+- 逸出：3n + 3 拍（n 次更新各 3 拍，加上最後的 CHECK、TEST）
+- 達上限：3n + 2 拍（最後只有 CHECK）
+
+例如 c = 1 是 n = 3，所以 12 拍。最慢的情況是 M = 65535 而且算滿，196,607 拍。
+
+拆成 3 拍是為了讓每拍的電路短一點，比較有機會跑到 100 MHz，代價是拍數變成 3 倍。實際要看 Vivado 合成（B-07）。
 
 ## 執行測試
 
 在專案根目錄用 PowerShell：
 
 ```powershell
-iverilog -g2012 -o $env:TEMP\tb_core.vvp sim/testbench/b/tb_mandelbrot_core.sv rtl/core/mandelbrot_core.v
+iverilog -g2012 -f sim/testbench/b/files.f -o $env:TEMP\tb_core.vvp
 vvp -n $env:TEMP\tb_core.vvp
 ```
 
-要加跑大量測資，在第二行最後加 `+VEC=<檔案>`。每行四個 16 進位數：`cx cy max_iter expected`。
+第二行可以加：
+
+- `+TRACE=plus1`：印出每一步的 x、y 和乘積，可以對照上面的手算表
+- `+INJECT=ID` 或 `+INJECT=N`：故意弄錯答案，確認判分器會 FAIL
 
 ## 還沒做
 
-- 每個 clock 做完整的一次迭代，100 MHz 跑不跑得到要等 Vivado 合成才知道（B07）
-- 運算途中 Reset 的測試（B06）
+- 用規定的 Vivado / XSim 2023.2 重跑（目前只用 Icarus Verilog 跑過）
+- B-04 精度邊界、B-05 對 D 的隨機向量、B-06 停頓 32 拍與中途重置、B-07 合成
