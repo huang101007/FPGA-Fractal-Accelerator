@@ -1,92 +1,33 @@
-module result_fifo #(
-    parameter PIXEL_ID_WIDTH = 32,
-    parameter ITER_WIDTH = 16,
-    parameter FIFO_DEPTH = 16
-)(
-    input wire clk,
-    input wire rst_n,
-
-    // Arbiter 傳入資料
-    input wire in_valid,
-    output wire in_ready,
-    input wire [PIXEL_ID_WIDTH-1:0] in_pixel_id,
-    input wire [ITER_WIDTH-1:0] in_iter_count,
-
-    // 傳送給 Result Sink
-    output wire out_valid,
-    input wire out_ready,
-    output wire [PIXEL_ID_WIDTH-1:0] out_pixel_id,
-    output wire [ITER_WIDTH-1:0] out_iter_count,
-
-    output wire full,
-    output wire empty
+`timescale 1ns/1ps
+// C05-C06: RC1 I4.8, I5.3. Full cannot push even with pop.
+module result_fifo #(parameter integer FIFO_DEPTH=64)(
+ input wire clk,rst_n,arb_valid, output wire arb_ready,
+ input wire [47:0] arb_data, output wire head_valid,
+ input wire head_ready, output wire [47:0] head_data, output wire fifo_full
 );
-
-    localparam DATA_WIDTH =
-        PIXEL_ID_WIDTH + ITER_WIDTH;
-
-    localparam PTR_WIDTH =
-        (FIFO_DEPTH <= 1) ? 1 : $clog2(FIFO_DEPTH);
-
-    // FIFO 儲存空間
-    reg [DATA_WIDTH-1:0] mem [0:FIFO_DEPTH-1];
-
-    reg [PTR_WIDTH-1:0] wr_ptr;
-    reg [PTR_WIDTH-1:0] rd_ptr;
-    reg [PTR_WIDTH:0] count;
-
-    wire push;
-    wire pop;
-
-    assign full = (count == FIFO_DEPTH);
-    assign empty = (count == 0);
-
-    // Ready / Valid Handshake
-    assign out_valid = !empty;
-    assign in_ready = !full || pop;
-
-    assign push = in_valid && in_ready;
-    assign pop = out_valid && out_ready;
-
-    assign {out_pixel_id, out_iter_count} =
-        empty ? {DATA_WIDTH{1'b0}} : mem[rd_ptr];
-
-    always @(posedge clk) begin
-        if (!rst_n) begin
-            wr_ptr <= 0;
-            rd_ptr <= 0;
-            count <= 0;
-        end
-        else begin
-
-            // 寫入資料
-            if (push) begin
-                mem[wr_ptr] <= {
-                    in_pixel_id,
-                    in_iter_count
-                };
-
-                if (wr_ptr == FIFO_DEPTH - 1)
-                    wr_ptr <= 0;
-                else
-                    wr_ptr <= wr_ptr + 1'b1;
-            end
-
-            // 讀出資料
-            if (pop) begin
-                if (rd_ptr == FIFO_DEPTH - 1)
-                    rd_ptr <= 0;
-                else
-                    rd_ptr <= rd_ptr + 1'b1;
-            end
-
-            // 更新資料數量
-            case ({push, pop})
-                2'b10: count <= count + 1'b1;
-                2'b01: count <= count - 1'b1;
-                default: count <= count;
-            endcase
-        end
-    end
-
+ localparam PW=FIFO_DEPTH<=1?1:$clog2(FIFO_DEPTH);
+ reg [47:0] mem [0:FIFO_DEPTH-1];
+ reg [PW-1:0] wr_ptr,rd_ptr;
+ reg [PW:0] count;
+ wire push=arb_valid && arb_ready;
+ wire pop=head_valid && head_ready;
+ generate if(FIFO_DEPTH<2 || FIFO_DEPTH>1024 || (FIFO_DEPTH & (FIFO_DEPTH-1))!=0) begin: bad_depth
+  initial $fatal(1,"Unsupported FIFO_DEPTH");
+ end endgenerate
+ assign arb_ready=rst_n && count<FIFO_DEPTH;
+ assign head_valid=rst_n && count!=0;
+ assign fifo_full=rst_n && count==FIFO_DEPTH;
+ assign head_data=head_valid?mem[rd_ptr]:48'b0;
+ always @(posedge clk) begin
+  if(!rst_n) begin wr_ptr<=0; rd_ptr<=0; count<=0; end
+  else begin
+   if(push) begin mem[wr_ptr]<=arb_data; wr_ptr<=wr_ptr+1'b1; end
+   if(pop) rd_ptr<=rd_ptr+1'b1;
+   case({push,pop})
+    2'b10: count<=count+1'b1;
+    2'b01: count<=count-1'b1;
+    default: count<=count;
+   endcase
+  end
+ end
 endmodule
