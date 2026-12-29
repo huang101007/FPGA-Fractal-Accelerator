@@ -244,5 +244,71 @@ class D03Tests(unittest.TestCase):
             self.assertEqual(cfg.coordinate(256),(x,y+step))
 
 
+class D04Tests(unittest.TestCase):
+    def test_float_directed_and_invalid(self):
+        from python.baseline.float_ref import mandelbrot_float
+        for name, x, y, M, expected in CASES[:8]:
+            with self.subTest(case=name):
+                self.assertEqual(mandelbrot_float(x, y, M), expected)
+        for x, y, M in [(3*EXTERNAL_SCALE+1, 0, 8), (0, 0, 0), (0, 0, 65536)]:
+            with self.assertRaises(ValueError):
+                mandelbrot_float(x, y, M)
+
+    def test_float_grid12(self):
+        from python.baseline.float_ref import float_grid
+        from scripts.verify.run import GRID12
+        counts = float_grid(GRID12)
+        self.assertEqual(len(counts), 12)
+        self.assertEqual(sum(counts), 55)
+        self.assertEqual(sum((i+1)*n for i,n in enumerate(counts)), 358)
+
+    def test_signed_metrics(self):
+        from python.baseline.float_ref import metrics
+        m = metrics([8,1,6], [2,8,6], 8)
+        self.assertEqual(m["mismatch"], 2)
+        self.assertEqual(m["exact_rate"], 1/3)
+        self.assertAlmostEqual(m["mae"], 13/3)
+        self.assertEqual(m["max_abs"], 7)
+        self.assertEqual(m["classification_match"], 1)
+        self.assertEqual(m["classification_rate"], 1/3)
+        with self.assertRaises(ValueError):
+            metrics([8], [], 8)
+
+    def test_u16le_readback(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from python.baseline.float_ref import save_u16, read_u16
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"array.u16le"
+            save_u16(path,[1,65535])
+            self.assertEqual(path.read_bytes(),bytes([1,0,255,255]))
+            self.assertEqual(read_u16(path,2),[1,65535])
+            with self.assertRaises(ValueError):
+                read_u16(path,3)
+
+    def test_c_grid12_and_directed(self):
+        import os
+        import shutil
+        import subprocess
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from python.baseline.float_ref import compile_c, run_c, float_grid
+        from python.baseline.fixed_ref import GridConfig
+        from scripts.verify.run import GRID12
+        if not shutil.which("gcc"):
+            self.skipTest("NOT_RUN: GCC not found")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe, env = compile_c(root/("cpu.exe" if os.name=="nt" else "cpu"))
+            self.assertIn("-ffp-contract=off", env["flags"])
+            for cfg in [GRID12] + [GridConfig(1,1,x,y,0,0,M) for _,x,y,M,_ in CASES]:
+                c, summary = run_c(exe,cfg,root/"array.u16le")
+                self.assertEqual(c,float_grid(cfg))
+                self.assertGreaterEqual(summary["host_compute_seconds"],0)
+            bad = subprocess.run([str(exe),"0","1","0","0","0","0","8",
+                                  str(root/"bad.u16le")],capture_output=True)
+            self.assertNotEqual(bad.returncode,0)
+
+
 if __name__ == "__main__":
     unittest.main()
