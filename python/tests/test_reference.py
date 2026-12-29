@@ -97,5 +97,67 @@ class FixedReferenceTests(unittest.TestCase):
             mandelbrot_fixed(0, 0, 8, core_w=25)
 
 
+
+# D-02 regression: preserve D-01 tests above.
+class Grid12Tests(unittest.TestCase):
+    def test_coordinates_and_counts(self):
+        from scripts.verify.run import GRID12, EXPECTED
+        from python.baseline.fixed_ref import iter_grid
+        rows = list(iter_grid(GRID12))
+        self.assertEqual([r[0] for r in rows], list(range(12)))
+        self.assertEqual([r[1:3] for r in rows],
+                         [(x,y) for y in (-1048576,0,1048576)
+                          for x in (-2097152,-1048576,0,1048576)])
+        self.assertEqual(tuple(r[3] for r in rows), EXPECTED)
+        self.assertEqual(sum(r[3] for r in rows), 55)
+        self.assertEqual(sum((r[0]+1)*r[3] for r in rows), 358)
+
+    def test_known_packet_hex(self):
+        from python.baseline.fixed_ref import pack_task, pack_result, unpack_task, unpack_result
+        for i,x,y,task in (
+            (0,-2097152,-1048576,"00000000E00000F00000"),
+            (3,1048576,-1048576,"00000003100000F00000"),
+            (4,-2097152,0,"00000004E00000000000"),
+            (11,1048576,1048576,"0000000B100000100000"),
+            (5,-1457521,20971,"00000005E9C28F0051EB"),
+        ):
+            self.assertEqual(f"{pack_task(i,x,y):020X}", task)
+            self.assertEqual(unpack_task(int(task,16)), (i,x,y))
+        self.assertEqual(f"{pack_result(0,1):012X}", "000000000001")
+        self.assertEqual(f"{pack_result(11,2):012X}", "0000000B0002")
+        self.assertEqual(unpack_result(0x00000005002E), (5,46))
+
+    def test_roundtrip_files_and_reproducibility(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from scripts.verify.run import FILES, generate_grid12, verify_grid12
+        with TemporaryDirectory() as tmp:
+            a, b = Path(tmp)/"a", Path(tmp)/"b"
+            self.assertEqual(generate_grid12(a), (55,358))
+            self.assertEqual(generate_grid12(b), (55,358))
+            self.assertEqual(verify_grid12(a), (55,358))
+            for name in FILES:
+                self.assertEqual((a/name).read_bytes(), (b/name).read_bytes())
+            for name, width in (("task.hex",20),("result.hex",12)):
+                lines = (a/name).read_text().splitlines()
+                self.assertEqual(len(lines),12)
+                self.assertTrue(all(len(line)==width for line in lines))
+
+    def test_readback_rejects_wrong_value_and_id(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from scripts.verify.run import generate_grid12, verify_grid12
+        with TemporaryDirectory() as tmp:
+            p=Path(tmp)
+            generate_grid12(p)
+            file=p/"result.hex"
+            original=file.read_bytes()
+            for bad in (b"000000000002", b"000000010001"):
+                file.write_bytes(bad+original[12:])
+                with self.assertRaisesRegex(ValueError,"id=0 Result"):
+                    verify_grid12(p)
+            file.write_bytes(original)
+
+
 if __name__ == "__main__":
     unittest.main()

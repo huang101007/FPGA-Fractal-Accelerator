@@ -95,6 +95,82 @@ def mandelbrot_fixed(
         X, Y, n = Xnext, Ynext, n + 1
 
 
+
+# D-02: coordinate generation and I2 packet formats.
+@dataclass(frozen=True)
+class GridConfig:
+    width: int
+    height: int
+    x_min: int
+    y_min: int
+    x_step: int
+    y_step: int
+    max_iter: int
+    core_w: int = 24
+
+    def __post_init__(self):
+        _require_int("width", self.width, 1, 4096)
+        _require_int("height", self.height, 1, 4096)
+        _require_int("pixel count", self.width * self.height, 1, 65536)
+        _require_int("max_iter", self.max_iter, 1, 65535)
+        if type(self.core_w) is not int or self.core_w not in ALLOWED_WIDTHS:
+            raise ValueError("invalid core_w")
+        for name in ("x_min", "y_min", "x_step", "y_step"):
+            _require_int(name, getattr(self, name), -(1 << 23), (1 << 23) - 1)
+        for name, start, step, length in (
+            ("x", self.x_min, self.x_step, self.width),
+            ("y", self.y_min, self.y_step, self.height),
+        ):
+            for point in (start, start + (length - 1) * step):
+                _require_int(name + " endpoint", point, -3 * EXTERNAL_SCALE,
+                             3 * EXTERNAL_SCALE)
+
+    @property
+    def pixels(self):
+        return self.width * self.height
+
+    def coordinate(self, pixel_id):
+        _require_int("pixel_id", pixel_id, 0, self.pixels - 1)
+        row, col = divmod(pixel_id, self.width)
+        return self.x_min + col * self.x_step, self.y_min + row * self.y_step
+
+
+def pack_task(pixel_id, cx, cy):
+    """80-bit packet: u32 ID, s24 cx, s24 cy; two's complement."""
+    _require_int("pixel_id", pixel_id, 0, (1 << 32) - 1)
+    for name, value in (("cx", cx), ("cy", cy)):
+        _require_int(name, value, -(1 << 23), (1 << 23) - 1)
+    return (pixel_id << 48) | ((cx & 0xFFFFFF) << 24) | (cy & 0xFFFFFF)
+
+
+def unpack_task(word):
+    _require_int("task word", word, 0, (1 << 80) - 1)
+    def signed24(value):
+        return value - (1 << 24) if value & (1 << 23) else value
+    return word >> 48, signed24((word >> 24) & 0xFFFFFF), signed24(word & 0xFFFFFF)
+
+
+def pack_result(pixel_id, count):
+    """48-bit packet: u32 ID, u16 iteration_count."""
+    _require_int("pixel_id", pixel_id, 0, (1 << 32) - 1)
+    _require_int("iteration_count", count, 0, 65535)
+    return (pixel_id << 16) | count
+
+
+def unpack_result(word):
+    _require_int("result word", word, 0, (1 << 48) - 1)
+    return word >> 16, word & 0xFFFF
+
+
+def iter_grid(config):
+    """Yield (ID, cx_raw, cy_raw, count) in memory order (row-major)."""
+    for pixel_id in range(config.pixels):
+        cx, cy = config.coordinate(pixel_id)
+        count = mandelbrot_fixed(cx, cy, config.max_iter, pixel_id=pixel_id,
+                                 core_w=config.core_w)
+        yield pixel_id, cx, cy, count
+
+
 def main() -> None:
     """Command-line entry point for reproducing one point and its trace."""
     import argparse
