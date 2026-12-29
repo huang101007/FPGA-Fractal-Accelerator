@@ -105,12 +105,46 @@ module axi_lite_regs #(
 
     assign total_pixels = width * height;
 
-    // 只擷取 CMD 指令，實際控制功能未完成
+    // decode only the buffered, strobed byte on the commit edge.
     wire [7:0] command = write_commit && addr == 0 ? masked_data[7:0] : 8'd0;
+    localparam [7:0] CMD_START = 1, CMD_RESET = 2, CMD_CLEAR = 4;
+    reg [7:0] error_code;
+    wire cfg_effect = write_commit && cfg_addr &&
+        ((addr == 12'h02c) ? strb[0] :
+         (addr >= 12'h018 && addr <= 12'h024) ? |strb[2:0] : |strb[1:0]);
 
-    wire [7:0] error_code = 0;
-    assign start = 0;
-    assign soft_reset = 0;
+    // Signed Q4.20 endpoints. Widen the span and both operands before arithmetic.
+    function axis_ok;
+        input [15:0] length;
+        input signed [23:0] origin, step;
+        reg signed [39:0] first, delta, span, last;
+        begin
+            first = origin;
+            delta = step;
+            span = (length == 0) ? 40'sd0 : $signed({1'b0, length}) - 40'sd1;
+            last = first + span * delta;
+            axis_ok = first >= -40'sd3145728 && first <= 40'sd3145728 &&
+                      last  >= -40'sd3145728 && last  <= 40'sd3145728;
+        end
+    endfunction
+
+    wire size_ok = width != 0 && width <= 4096 && height != 0 && height <= 4096 &&
+                   total_pixels <= 65536;
+    wire coords_ok = axis_ok(width, x_min, x_step) && axis_ok(height, y_min, y_step);
+    wire [7:0] config_error = !size_ok ? 8'd3 : max_iter == 0 ? 8'd4 : !coords_ok ? 8'd5 : 8'd0;
+
+    // Sample pre-edge busy, including ET. No registered delay between commit and E0.
+    assign start = rst_n && !busy && command == CMD_START && !error_code && !config_error;
+    assign soft_reset = rst_n && !busy && command == CMD_RESET;
+
+    always @(posedge clk) begin
+        if (!rst_n || soft_reset || (!busy && command == CMD_CLEAR)) error_code <= 0;
+        else if (error_code == 0) begin
+            if (busy && (cfg_effect || command != 0)) error_code <= 1;
+            else if (command == CMD_START) error_code <= config_error;
+            else if (command != 0) error_code <= 2;
+        end
+    end
 
     // ==================== AXI Write Transaction ====================
 
@@ -153,7 +187,7 @@ module axi_lite_regs #(
     // ==================== Configuration Registers ====================
 
     always @(posedge clk) begin
-        if (!rst_n) begin
+        if (!rst_n || soft_reset) begin
             width <= 0;
             height <= 0;
             x_min <= 0;

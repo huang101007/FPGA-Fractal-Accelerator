@@ -24,7 +24,91 @@ module tb_axi_lite_regs #(parameter integer N=4);
     bit [64*N-1:0] core_work_cycles, core_wait_cycles;
     bit [32*N-1:0] core_jobs;
 
-    axi_lite_regs #(.NUM_CORES(N)) dut (.*);
+    // A-06 uses the synthetic readback pattern. A-07 uses the real controller.
+    bit integrated, stop_sink, stop_last, release_at_commit;
+    wire c_busy, c_done, c_all;
+    wire [31:0] c_issued, c_completed;
+    wire [63:0] c_cycles, c_stalls, c_full, c_out;
+    wire [64*N-1:0] c_work, c_wait;
+    wire [32*N-1:0] c_jobs;
+    axi_lite_regs #(.NUM_CORES(N)) dut (
+        .busy(integrated ? c_busy : busy), .done(integrated ? c_done : done),
+        .all_issued(integrated ? c_all : all_issued),
+        .issued_pixels(integrated ? c_issued : issued_pixels),
+        .completed_pixels(integrated ? c_completed : completed_pixels),
+        .cycle_count(integrated ? c_cycles : cycle_count),
+        .sched_stalls(integrated ? c_stalls : sched_stalls),
+        .fifo_full_cycles(integrated ? c_full : fifo_full_cycles),
+        .out_stalls(integrated ? c_out : out_stalls),
+        .core_work_cycles(integrated ? c_work : core_work_cycles),
+        .core_wait_cycles(integrated ? c_wait : core_wait_cycles),
+        .core_jobs(integrated ? c_jobs : core_jobs), .*
+    );
+
+    // M2 only: synthetic task data, variable-latency cores and a two-slot
+    // testbench queue. No real coordinate, arithmetic or result-path modules.
+    wire path_rst_n = integrated && rst_n && !soft_reset;
+    wire task_valid, task_ready;
+    wire [79:0] task_data;
+    wire [N-1:0] core_task_valid, core_task_ready, core_result_valid;
+    wire [N-1:0] core_computing = ~(core_task_ready | core_result_valid);
+    wire [80*N-1:0] core_task_data, echoes;
+    wire [N-1:0] core_result_ready;
+    wire [N-1:0] lane_fire = core_task_valid & core_task_ready;
+    wire [N-1:0] result_fire = core_result_valid & core_result_ready;
+    wire [0:0] sink_ready;
+    int q, head_id, tail_id;
+    wire fifo_full = q == 2;
+    wire head_valid = q != 0;
+    wire last_pending = head_valid && c_completed+1 == total_pixels;
+    wire head_ready = !stop_sink && (stop_last && last_pending ?
+                      (release_at_commit && dut.write_commit) : sink_ready[0]);
+    wire pop = head_valid && head_ready;
+    wire push = |result_fire;
+
+    stub_task_source source(.clk(clk), .rst_n(path_rst_n), .start(start),
+        .count(total_pixels), .valid(task_valid), .ready(task_ready), .data(task_data));
+    task_scheduler #(.NUM_CORES(N)) scheduler(.rst_n(path_rst_n), .*);
+    for (genvar g=0; g<N; g++) begin : lanes
+        stub_variable_core core(.clk(clk), .rst_n(path_rst_n),
+            .task_valid(core_task_valid[g]), .task_ready(core_task_ready[g]),
+            .task_data(core_task_data[80*g+:80]), .result_valid(core_result_valid[g]),
+            .result_data(echoes[80*g+:80]), .result_ready(core_result_ready[g]));
+    end
+    stub_sink #(.N(1)) sink(.clk(clk), .rst_n(path_rst_n), .start(start),
+        .seed(32'd7), .ready(sink_ready));
+
+    // The queue accepts at most one echo per clock. A full queue cannot push.
+    assign core_result_ready = fifo_full ? '0 : core_result_valid & (-core_result_valid);
+    always @(posedge clk) begin
+        if (!path_rst_n) q <= 0;
+        else begin
+            q <= q + push - pop;
+            if (pop && q==2) head_id <= tail_id;
+            for (int i=0; i<N; i++) begin
+                if (result_fire[i]) begin
+                    if (q==0 || pop) head_id <= echoes[80*i+48+:32];
+                    else tail_id <= echoes[80*i+48+:32];
+                end
+            end
+        end
+    end
+
+    render_ctrl #(.NUM_CORES(N)) ctrl(
+        .rst_n(path_rst_n), .busy(c_busy), .done(c_done), .all_issued(c_all),
+        .issued_pixels(c_issued), .completed_pixels(c_completed), .cycle_count(c_cycles),
+        .sched_stalls(c_stalls), .fifo_full_cycles(c_full), .out_stalls(c_out),
+        .core_work_cycles(c_work), .core_wait_cycles(c_wait), .core_jobs(c_jobs), .*
+    );
+    int starts, soft_resets, collisions, finished, rejected, completed_checks;
+    bit expect_start, expect_soft;
+    bit [5:0] covered_errors;
+    int issued_ref, retired_ref, pixels_ref, elapsed, stalls_ref, full_ref, out_ref;
+    bit [64*N-1:0] work_ref, wait_ref;
+    bit [32*N-1:0] jobs_ref;
+    bit [65535:0] seen;
+    bit [144:0] frozen;
+    wire [144:0] config_bus = {width,height,max_iter,x_min,y_min,x_step,y_step,dynamic_mode};
     always #5 clk = ~clk; // 100 MHz Clock
 
     // 參考模型：預期值、可寫入位元遮罩、合法位址
@@ -41,6 +125,8 @@ module tb_axi_lite_regs #(parameter integer N=4);
             N,cycles,s_axi_awaddr,s_axi_wdata,s_axi_wstrb,s_axi_araddr,
             s_axi_awvalid,s_axi_awready,s_axi_wvalid,s_axi_wready,s_axi_bvalid,s_axi_bready,
             s_axi_rvalid,s_axi_rready,why);
+        $display("frame=%0d write_commit=%b command=%h busy=%b start=%b soft=%b error=%0d pop=%b q=%0d issued=%0d completed=%0d",
+            starts,dut.write_commit,dut.command,c_busy,start,soft_reset,dut.error_code,pop,q,c_issued,c_completed);
         $fatal(1,"Replay: xsim axi%0d -R",N);
     endtask
 
@@ -54,7 +140,7 @@ module tb_axi_lite_regs #(parameter integer N=4);
             if (commits > writes || responses > commits || snapshots > reads)
                 fail("unexpected commit or response");
         end
-        if (cycles > 100000) fail("watchdog");
+        if (cycles > 1500000) fail("watchdog");
     end
 
     // 重置 DUT，確認暫存器與 AXI 介面回到初始狀態
@@ -164,11 +250,13 @@ module tb_axi_lite_regs #(parameter integer N=4);
     task automatic write_word(input int a, input bit [31:0] value, input bit [3:0] strobe,
                               input int gap, input int hold_cycles, input bit collision);
         bit [1:0] resp;
+        bit locked;
         bit [31:0] old;
 
         old=expected[a];
         resp=(a==0 || writable[a]!=0) ? 0 : 2;
         send_parts(a,value,strobe,gap);
+        locked = integrated && c_busy;
 
         // 測試同一週期讀寫相同位址
         if (collision) begin
@@ -183,8 +271,10 @@ module tb_axi_lite_regs #(parameter integer N=4);
         s_axi_arvalid=0;
 
         // 根據 WSTRB 更新參考模型中允許寫入的 Byte
+        if (expect_soft)
+            for (int offset=16; offset<=44; offset+=4) expected[offset]=0;
         for (int j=0; j<4; j++)
-            if (strobe[j] && writable[a]!=0)
+            if (!locked && strobe[j] && writable[a]!=0)
                 expected[a][8*j+:8]=value[8*j+:8];
 
         // 清除暫存器中不可寫入的位元
@@ -268,6 +358,294 @@ module tb_axi_lite_regs #(parameter integer N=4);
             core_work_cycles[64*i+:64]={expected[base+8],expected[base+4]};
             core_wait_cycles[64*i+:64]={expected[base+16],expected[base+12]};
         end
+    endtask
+
+    // Sample events before NBA updates. Compare post-edge counters after settling.
+    always @(posedge clk) begin : frame_monitor
+        integer held, sum;
+        if (start !== (rst_n && dut.write_commit && expect_start) ||
+            soft_reset !== (rst_n && dut.write_commit && expect_soft))
+            fail("unexpected or missing command pulse");
+        if (start) starts++;
+        if (soft_reset) soft_resets++;
+        if (integrated) begin
+            if (rst_n && dut.write_commit && dut.addr==0)
+                $display("CMD cycle=%0d byte=%h busy=%b prior_error=%0d start=%b soft=%b pop=%b completed=%0d",
+                         cycles,dut.command,c_busy,dut.error_code,start,soft_reset,pop,c_completed);
+            if (!path_rst_n || start) begin
+                pixels_ref = start ? total_pixels : 0;
+                frozen = config_bus;
+                elapsed=0; issued_ref=0; retired_ref=0; stalls_ref=0; full_ref=0; out_ref=0;
+                jobs_ref=0; work_ref=0; wait_ref=0; seen='0;
+            end else if (c_busy) begin
+                elapsed++;
+                if (elapsed > 128 + pixels_ref*20) fail("frame watchdog");
+                if (config_bus !== frozen) fail("configuration changed while busy");
+                if (!$onehot0(lane_fire) || !$onehot0(result_fire) ||
+                    (task_valid && task_ready) !== (|lane_fire)) fail("handshake mismatch");
+                if (task_valid && !task_ready) stalls_ref++;
+                if (fifo_full) full_ref++;
+                if (head_valid && !head_ready) out_ref++;
+                for (int i=0; i<N; i++) begin
+                    if (core_computing[i]) work_ref[64*i+:64]++;
+                    if (core_result_valid[i] && !core_result_ready[i]) wait_ref[64*i+:64]++;
+                    if (lane_fire[i]) jobs_ref[32*i+:32]++;
+                end
+                if (pop) begin
+                    if (head_id<0 || head_id>=issued_ref || seen[head_id]) fail("unexpected result ID");
+                    seen[head_id]=1;
+                    retired_ref++;
+                    if (retired_ref==pixels_ref) begin
+                        finished++;
+                        if (release_at_commit) begin
+                            if (!dut.write_commit || dut.command!==1 || start || !c_all || c_done)
+                                fail("ET did not coincide with rejected START");
+                            collisions++;
+                            $display("ET N=%0d cycle=%0d pre_busy=%b commit=%b start=%b issued=%0d completed_before=%0d",
+                                     N,cycles,c_busy,dut.write_commit,start,c_issued,c_completed);
+                        end
+                    end
+                end
+                if (task_valid && task_ready) begin
+                    if (task_data[79:48] !== issued_ref) fail("wrong source ID");
+                    issued_ref++;
+                end
+            end
+            #1;
+            if (c_issued!==issued_ref || c_completed!==retired_ref || c_cycles!==elapsed ||
+                c_stalls!==stalls_ref || c_out!==out_ref || c_full!==full_ref ||
+                c_wait!==wait_ref || c_work!==work_ref || c_jobs!==jobs_ref)
+                fail("I7 counter mismatch");
+            if (c_busy !== (retired_ref<pixels_ref) || c_done !== (pixels_ref!=0 && retired_ref==pixels_ref) ||
+                c_all !== (pixels_ref!=0 && issued_ref==pixels_ref)) fail("frame flags");
+            if (rst_n && !expect_soft) begin
+                sum=0; held=q;
+                for (int i=0; i<N; i++) begin
+                    sum += c_jobs[32*i+:32];
+                    if (core_computing[i] || core_result_valid[i]) held++;
+                    if (c_done && c_work[64*i+:64]+c_wait[64*i+:64]+c_jobs[32*i+:32]>elapsed)
+                        fail("negative idle");
+                end
+                if (sum!=issued_ref || issued_ref>pixels_ref || issued_ref-retired_ref!=held)
+                    fail("I7 ownership");
+            end
+        end
+    end
+
+    task automatic check_read(input int a, input bit [31:0] value);
+        expected[a]=value;
+        read_word(a,0);
+    endtask
+
+    task automatic check_error(input int code);
+        check_read(8,code);
+        covered_errors[code]=1;
+        $display("ERROR_CHECK N=%0d cycle=%0d code=%0d busy=%b done=%b completed=%0d",
+                 N,cycles,code,c_busy,c_done,c_completed);
+    endtask
+
+    task automatic cmd(input int opcode, input bit launch, input bit clear_path,
+                       input int gap, input int hold_b);
+        int old_starts, old_resets;
+        old_starts=starts; old_resets=soft_resets;
+        expect_start=launch;
+        expect_soft=clear_path;
+        write_word(0,opcode,1,gap,hold_b,0);
+        expect_start=0;
+        expect_soft=0;
+        if (starts!=old_starts+launch || soft_resets!=old_resets+clear_path)
+            fail("command pulse total");
+        if (opcode==1 && !launch) rejected++;
+    endtask
+
+    task automatic cfg(input int a, input int value);
+        write_word(a,value,15,0,0,0);
+    endtask
+
+    task automatic setup_frame(input int w,h,m,x,y,dx,dy);
+        cfg(16,w); cfg(20,h); cfg(40,m);
+        cfg(24,x); cfg(28,y); cfg(32,dx); cfg(36,dy);
+    endtask
+
+    task automatic clear_error;
+        cmd(4,0,0,0,0);
+        check_error(0);
+    endtask
+
+    task automatic invalid_start(input int code);
+        cmd(1,0,0,0,0);
+        check_error(code);
+        clear_error();
+    endtask
+
+    task automatic drain(input int count);
+        while (!c_done) @(negedge clk);
+        if (c_completed!==count || c_busy || !c_all || c_issued!==count) fail("drain");
+        repeat (8) @(negedge clk);
+        check_read(52,count);
+        check_read(48,count);
+        check_read(56,elapsed);
+        check_read(60,0);
+        completed_checks++;
+    endtask
+
+    task automatic grid12;
+        setup_frame(4,3,8,-2097152,-1048576,1048576,1048576);
+        cmd(1,1,0,0,0);
+        drain(12);
+        check_read(4,6);
+    endtask
+
+    task automatic test_limits;
+        // Exercise precedence when several fields are wrong.
+        setup_frame(0,1,0,3145729,0,0,0);
+        invalid_start(3);
+        cfg(16,1); invalid_start(4);
+        cfg(40,1); invalid_start(5);
+        cfg(24,0); cfg(20,0); invalid_start(3);
+        cfg(20,4097); invalid_start(3);
+        cfg(20,1); cfg(16,4097); invalid_start(3);
+        cfg(16,257); cfg(20,256); invalid_start(3);
+        // A single sample has zero span even with extreme signed steps.
+        setup_frame(1,1,1,-3145728,3145728,-8388608,8388607);
+        cmd(1,1,0,0,0); drain(1);
+        // Nonzero, large spans must not wrap back into the legal range.
+        setup_frame(4096,1,1,0,0,4195328,0);
+        invalid_start(5);
+        cfg(32,0); cmd(1,1,0,1,0); drain(4096);
+        setup_frame(1,4096,65535,0,0,0,0);
+        cmd(1,1,0,-1,0); drain(4096);
+        setup_frame(2,2,8,3145728,-3145728,-6291456,6291456);
+        cmd(1,1,0,7,32); drain(4);
+        cfg(32,-6291457); invalid_start(5);
+        cfg(32,-6291456); cfg(36,6291457); invalid_start(5);
+        cfg(36,6291456); cfg(28,-3145729); invalid_start(5);
+        // Wrong command, first-error retention and stale done.
+        cmd(3,0,0,0,0); check_error(2);
+        cmd(1,0,0,0,0); check_error(2);
+        setup_frame(256,256,8,0,0,0,0);
+        cmd(1,0,0,0,0); check_error(2);
+        check_read(4,14); check_read(52,4);
+        clear_error();
+        check_read(4,6);
+        if (total_pixels!==65536) fail("P overflow");
+        cmd(1,1,0,-7,0);
+        drain(65536);
+        // Both zero-byte CMD and unused bytes must do nothing.
+        write_word(0,1,14,0,0,0);
+        write_word(0,0,15,0,0,0);
+        check_error(0);
+        cmd(8,0,0,0,0); check_error(2);
+        cmd(2,0,1,7,32);
+        check_error(0); check_read(4,0); check_read(52,0); check_read(56,0);
+        check_read(12,32'h00801800+N); check_read(88,32'h4d420100);
+    endtask
+    task automatic test_busy;
+        setup_frame(4,3,8,0,0,0,0);
+        cfg(44,1);
+        stop_sink=1;
+        cmd(1,1,0,0,0);
+        write_word(16,0,12,0,0,0);
+        write_word(24,0,8,0,0,0);
+        write_word(44,0,14,0,0,0);
+        write_word(0,1,14,0,0,0);
+        write_word(0,0,1,0,0,0);
+        write_word(5,32'hff,15,0,0,0);
+        check_error(0);
+        cfg(16,123);
+        check_error(1);
+        for (int a=16; a<=44; a+=4) begin
+            cfg(a,~expected[a]);
+            read_word(a,0);
+        end
+        cmd(2,0,0,0,0);
+        cmd(4,0,0,0,0);
+        cmd(1,0,0,0,0);
+        check_error(1);
+        stop_sink=0;
+        drain(12);
+        check_read(4,14);
+        clear_error();
+    endtask
+
+    task automatic test_et;
+        int prior;
+        prior=collisions;
+        setup_frame(3,1,8,0,0,0,0);
+        stop_last=1;
+        cmd(1,1,0,0,0);
+        while (!last_pending) @(negedge clk);
+        repeat (5) begin
+            if (!c_busy || c_done || !c_all || c_issued!=3 || c_completed!=2)
+                fail("early completion during drain");
+            @(negedge clk);
+        end
+        // Release exclusively on the buffered write commit, not on AW or W.
+        release_at_commit=1;
+        cmd(1,0,0,-7,32);
+        stop_last=0; release_at_commit=0;
+        if (collisions!=prior+1) fail("missing ET collision");
+        check_error(1); check_read(4,14); drain(3);
+        cmd(1,0,0,0,0); check_error(1);
+        clear_error();
+        check_read(4,6);
+        cmd(1,1,0,0,0);
+        drain(3);
+        // Legal consecutive frames without reset or CLEAR_ERROR.
+        cmd(1,1,0,0,0);
+        drain(3);
+    endtask
+
+    task automatic test_reset(input int phase);
+        // Abort dispatch, computing, result wait, full queue, last stall or half-write.
+        if (phase<5) begin
+            stop_sink=(phase==2 || phase==3);
+            stop_last=(phase==4);
+            setup_frame(4,3,8,-2097152,-1048576,1048576,1048576);
+            cmd(1,1,0,0,0);
+        end
+        case (phase)
+            0: while (!(task_valid && c_issued!=0)) @(negedge clk);
+            1: while (!(|core_computing) || c_issued<2) @(negedge clk);
+            2: while (!(|(core_result_valid & ~core_result_ready))) @(negedge clk);
+            3: while (!fifo_full) @(negedge clk);
+            4: while (!last_pending) @(negedge clk);
+            5: begin
+                s_axi_awaddr=0; s_axi_awvalid=1;
+                @(negedge clk); s_axi_awvalid=0;
+                if (s_axi_awready || !s_axi_wready) fail("AW reset stimulus");
+            end
+            6: begin
+                s_axi_wdata=1; s_axi_wstrb=1; s_axi_wvalid=1;
+                @(negedge clk); s_axi_wvalid=0;
+                if (s_axi_wready || !s_axi_awready) fail("W reset stimulus");
+            end
+        endcase
+        $display("RESET phase=%0d issued=%0d completed=%0d q=%0d computing=%b waiting=%b",
+                 phase,c_issued,c_completed,q,core_computing,core_result_valid & ~core_result_ready);
+        reset_bus();
+        stop_sink=0; stop_last=0;
+        if (q!=0 || c_busy || c_done || c_all || c_cycles!=0 || task_valid || |core_result_valid)
+            fail("stale state on reset");
+        check_error(0);
+        grid12();
+    endtask
+
+    task automatic test_m2;
+        integrated=1;
+        reset_bus();
+        test_limits();
+        test_busy();
+        test_et();
+        for (int phase=0; phase<7; phase++) test_reset(phase);
+        // 5 limits + 1 busy + 3 ET/restart + 7 grid12 recoveries.
+        if (covered_errors !== 6'b111111 || collisions!=1 || soft_resets!=1 ||
+            finished!=16 || finished!=completed_checks || starts!=finished+5)
+            fail($sformatf("M2 expected 16 completed, 5 aborted, 1 collision; actual=%0d/%0d/%0d",
+                           finished,starts-finished,collisions));
+        $display("M2 N=%0d errors_covered=%b starts=%0d rejected_starts=%0d soft=%0d ET=%0d completed_frames=%0d aborted=5",
+                 N,covered_errors,starts,rejected,soft_resets,collisions,finished);
+        $display("PASS suite=a case=m2_N%0d seed=7 expected=16 observed=%0d errors=0",N,finished);
     endtask
 
     // 主測試流程
@@ -364,6 +742,7 @@ module tb_axi_lite_regs #(parameter integer N=4);
                 fail("late response");
         end
 
+        test_m2();
         // 檢查所有交易次數是否一致
         if (commits!=writes || responses!=writes || snapshots!=reads)
             fail("totals");
