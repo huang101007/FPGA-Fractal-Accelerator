@@ -1,0 +1,10 @@
+{
+  "width": 1,
+  "height": 9,
+  "x_min": 0,
+  "y_min": 2097152,
+  "x_step": 0,
+  "y_step": -524288,
+  "max_iter": 8,
+  "core_w": 24
+}

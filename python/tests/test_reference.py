@@ -159,5 +159,90 @@ class Grid12Tests(unittest.TestCase):
             file.write_bytes(original)
 
 
+
+# D-03: verify stimuli and decoder without requiring the large local dataset.
+class D03Tests(unittest.TestCase):
+    def test_random_seed_reproducible(self):
+        from scripts.verify.run import random_points, SEEDS, POINTS_PER_SEED
+        S = EXTERNAL_SCALE
+        streams = []
+        for seed in SEEDS:
+            a = list(random_points(seed))
+            self.assertEqual(a, list(random_points(seed)))
+            self.assertEqual(len(a), POINTS_PER_SEED)
+            self.assertEqual([r[0] for r in a], list(range(POINTS_PER_SEED)))
+            self.assertTrue(all(-3*S <= x <= 3*S and -3*S <= y <= 3*S and
+                                1 <= M <= 256 for _,x,y,M in a))
+            self.assertGreater(len({r[3] for r in a}), 1)
+            streams.append(a)
+        self.assertEqual(len({tuple(a) for a in streams}), 3)
+
+    def test_random_single_point_files_and_trace(self):
+        from scripts.verify.run import random_suite
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        import csv, json
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for seed in (7,42,2026):
+                a, b = root/f"a{seed}",root/f"b{seed}"
+                m = random_suite(a,seed,count=12)
+                self.assertEqual(m,random_suite(b,seed,count=12))
+                self.assertEqual(m,random_suite(a,seed,check=True,count=12))
+                with (a/"points.csv").open(newline="") as f:
+                    rows = list(csv.DictReader(f))
+                self.assertEqual(len(rows),12)
+                for row in rows:
+                    config = json.loads((a/row["case"]/"config.json").read_text())
+                    self.assertEqual((config["width"],config["height"]), (1,1))
+                    self.assertEqual(config["max_iter"],int(row["M"]))
+                    self.assertEqual(config["core_w"],24)
+                    self.assertEqual(config["x_min"],int(row["cx_raw"]))
+                    self.assertEqual(config["y_min"],int(row["cy_raw"]))
+                    self.assertEqual(row["pixel_id"],"0")
+                bad = a/"point_0000"/"result.hex"
+                old = bad.read_bytes()
+                bad.write_bytes(b"000000000000\n")
+                with self.assertRaisesRegex(ValueError,"byte mismatch"):
+                    random_suite(a,seed,check=True,count=12)
+                bad.write_bytes(old)
+
+    def test_shape_addresses_and_steps(self):
+        from scripts.verify.run import SHAPES
+        from python.baseline.fixed_ref import iter_grid
+        for name,cfg in SHAPES.items():
+            with self.subTest(case=name):
+                self.assertEqual(cfg.coordinate(0),(cfg.x_min,cfg.y_min))
+                self.assertEqual(cfg.coordinate(cfg.pixels-1),
+                  (cfg.x_min+(cfg.width-1)*cfg.x_step,cfg.y_min+(cfg.height-1)*cfg.y_step))
+        self.assertEqual(SHAPES["256x256"].pixels,65536)
+        self.assertEqual(4*(SHAPES["256x256"].pixels-1),262140)
+        same = SHAPES["256x256"]
+        self.assertEqual(same.coordinate(0),same.coordinate(65535))
+        self.assertLess(SHAPES["17x13"].x_step,0)
+        self.assertGreater(SHAPES["17x13"].y_step,0)
+        self.assertLess(SHAPES["1x9"].y_step,0)
+
+    def test_invalid_configuration_classification(self):
+        from scripts.verify.run import rejection_cases
+        r = rejection_cases()
+        self.assertEqual([x["expected_error"] for x in r["configuration"]],
+                         [3,3,3,3,3,4,5,5])
+        self.assertTrue(all(x["software_result"]=="REJECT" for x in r["configuration"]))
+        self.assertTrue(all(x["status"]=="NOT_RUN" for x in r["protocol"]))
+
+    def test_window_configs_and_known_first_coordinates(self):
+        from scripts.verify.run import WINDOWS
+        expected = {"overview":(-2097152,-1179648,12288),
+                    "boundary":(-838861,52428,512),
+                    "exterior":(2359296,-262144,2048)}
+        for name,(cfg,summary) in WINDOWS.items():
+            x,y,step = expected[name]
+            self.assertEqual((cfg.width,cfg.height,cfg.max_iter,cfg.core_w),(256,192,128,24))
+            self.assertEqual((cfg.x_min,cfg.y_min,cfg.x_step,cfg.y_step),(x,y,step,step))
+            self.assertEqual(cfg.pixels,49152)
+            self.assertEqual(cfg.coordinate(256),(x,y+step))
+
+
 if __name__ == "__main__":
     unittest.main()
