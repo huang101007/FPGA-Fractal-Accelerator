@@ -61,19 +61,39 @@ module tb_mb_top;
         .m_axis_tready(1'b0)
     );
 
-    int frame, cycle, writes;
-    bit issued, committed;
-    logic signed [23:0] expected_x;
-    logic [31:0] expected_word;
-    logic [31:0] bram_word_0;
+    // 參考封包和實際寫入的記憶體分開保存。BRAM 跨幀保留，只有記帳表在 START 清空。
+    logic [79:0] tasks [0:65535];
+    logic [47:0] results [0:65535];
+    logic [31:0] memory [0:65535];
+    bit issued [0:65535];
+    bit seen [0:65535];
+    string vector_dir, image;
+    int trace_file;
+    int next_pixels, pixels, frame, finished, aborted, total_writes;
+    int sent, returned, stored, queued;
+    int cycles, work, stalls, waits, full_cycles, blocked;
+    int first_write, last_issue;
+    bit active, complete;
+    longint unsigned deadline;
+
+    wire issue = dut.core_task_valid[0] && dut.core_task_ready[0];
+    wire result_fire = dut.core_result_valid[0] && dut.core_result_ready[0];
+    wire push = dut.arb_valid && dut.arb_ready;
+    wire pop = dut.head_valid && dut.head_ready;
 
     task automatic fail(input string reason);
-        $display("FAIL suite=a case=A08 spec=RC1-v3 seed=N/A frame=%0d cycle=%0d lane=0 ID=%h expected=%h actual=%h",
-                 frame, cycle, dut.head_data[47:16], expected_word, bram_wdata);
-        $display("head valid/ready=%b/%b fifo=%0d issued=%0d completed=%0d busy=%b done=%b",
-                 dut.head_valid, dut.head_ready, dut.fifo.count, dut.issued_pixels,
-                 dut.completed_pixels, dut.busy, dut.done);
-        $fatal(1, "%s. Replay: xsim a08 -R", reason);
+        $display("FAIL suite=a case=%s spec=RC1-v3 seed=N/A frame=%0d cycle=%0d lane=0",
+                 image, frame, cycles);
+        // 同一拍可能同時派工和寫回，需分別列出各段的 ID 和有效旗標。
+        $display("ID task=%h core=%h arb=%h head=%h valid=%b%b%b%b",
+                 dut.task_data[79:48], dut.core_result_data[47:16], dut.arb_data[47:16],
+                 dut.head_data[47:16], dut.task_valid, dut.core_result_valid, dut.arb_valid, dut.head_valid);
+        $display("task=%h core=%h arb=%h head=%h addr=%h data=%h",
+                 dut.task_data, dut.core_result_data, dut.arb_data, dut.head_data, bram_addr, bram_wdata);
+        $display("head valid/ready=%b/%b fifo=%0d expected issued/completed=%0d/%0d actual=%0d/%0d",
+                 dut.head_valid, dut.head_ready, dut.fifo.count, sent, stored,
+                 dut.issued_pixels, dut.completed_pixels);
+        $fatal(1, "%s. Replay: xsim a09 -testplusarg VECTORS=%s -R", reason, vector_dir);
     endtask
 
     // 下降沿驅動，下一個上升沿取樣。AW 和 W 同時提出，分別在握手後撤下。
@@ -100,78 +120,178 @@ module tb_mb_top;
             fail($sformatf("AXI write addr=%h BRESP=%b", address, s_axi_bresp));
     endtask
 
-    // 1×1 只會寫 word 0。兩幀共用同一格記憶體，刻意不在 START 清空。
-    // 先以拍前訊號判斷是否交接，再等暫存器更新，檢查拍後狀態。
-    always @(posedge clk) begin
+    // 每拍先讀取上升沿前的握手，獨立推算計數器，再等 DUT 的暫存器更新。
+    always @(posedge clk) begin : monitor
+        int id;
+        bit last_write;
+        last_write = 0;
         if ({m_axis_tvalid, m_axis_tlast, m_axis_tkeep, m_axis_tdata} !== '0)
             fail("Stream active in BRAM mode");
-
         if (rst_n && dut.regs.command == 8'd2 && dut.path_rst_n !== 1'b0)
             fail("SOFT_RESET did not reset the data path");
+        if (rst_n && dut.regs.command == 8'd1 && dut.start !== 1'b1)
+            fail("START rejected");
+
         if (!dut.path_rst_n) begin
             if ({bram_en, bram_we} !== '0) fail("write during reset");
-        end else begin
-            if (dut.start) begin
-                frame++;
-                cycle = 0;
-                issued = 0;
-                committed = 0;
-            end else if (frame != 0) begin
-                cycle++;
+            if (active) begin
+                aborted++;
+                $display("ABORT frame=%0d issued=%0d stored=%0d", frame, sent, stored);
             end
-
-            // START 當拍載入座標，下一拍才把 ID 0 交給唯一的 Core。
-            if ((dut.task_valid && dut.task_ready) !==
-                (dut.core_task_valid[0] && dut.core_task_ready[0]))
-                fail("source and lane 0 handshakes disagree");
-            if (dut.task_valid && dut.task_ready) begin
-                if (cycle != 1 || issued) fail("unexpected issue");
-                if (dut.core_task_data !== {32'd0, expected_x, 24'd0})
-                    fail($sformatf("wrong Task %h", dut.core_task_data));
-                issued = 1;
-                $display("ISSUE frame=%0d E%0d task=%h", frame, cycle, dut.core_task_data);
-            end
-
-            if (dut.head_ready !== 1'b1) fail("BRAM Sink not ready");
-            if (dut.head_valid && dut.head_ready) begin
-                // 必須先檢查完整 ID。否則 0x10000 被截成 16 bits 也會看似合法。
-                if (!issued || committed || dut.head_data[47:16] !== 32'd0)
-                    fail("missing issue, duplicate result or invalid ID");
-                if (dut.busy !== 1'b1 || dut.done !== 1'b0 || dut.completed_pixels !== 0)
-                    fail("completed before commit");
-                if (bram_en !== 1'b1 || bram_we !== 4'hf || bram_addr !== 16'd0 ||
-                    bram_wdata !== expected_word || dut.head_data[15:0] !== expected_word[15:0])
-                    fail("BRAM write mismatch");
-
-                bram_word_0 <= bram_wdata;
-                writes++;
-                committed = 1;
-                $display("COMMIT frame=%0d E%0d ID=0 addr=%0d we=%h data=%0d",
-                         frame, cycle, bram_addr, bram_we, bram_wdata);
-            end else if ({bram_en, bram_we} !== '0) begin
-                fail("BRAM write without commit");
-            end
-
+            active = 0;
+            complete = 0;
             #1;
-            if (frame != 0) begin
-                if (dut.issued_pixels !== {31'd0, issued} || dut.all_issued !== issued)
-                    fail("issue counter or all_issued");
-                if (dut.completed_pixels !== {31'd0, committed} ||
-                    dut.done !== committed || dut.busy !== !committed)
-                    fail("done must change on the commit edge");
+            if ({dut.busy, dut.done, dut.all_issued, dut.task_valid, dut.core_result_valid,
+                 dut.core_computing, dut.fifo.count, dut.issued_pixels, dut.completed_pixels,
+                 dut.cycle_count, dut.core_jobs, dut.core_work_cycles, dut.core_wait_cycles,
+                 dut.sched_stalls, dut.fifo_full_cycles, dut.out_stalls} !== '0)
+                fail("stale state after reset");
+        end else begin
+            if (dut.head_ready !== 1'b1) fail("BRAM Sink not ready");
+            if ((dut.task_valid && dut.task_ready) !== issue || result_fire !== push)
+                fail("handshake mismatch");
+            if (bram_en !== pop || bram_we !== (pop ? 4'hf : 4'h0))
+                fail("write enable mismatch");
+            if ((!active || dut.start) && (issue || push || pop))
+                fail("transfer outside active frame");
+
+            if (dut.start) begin
+                pixels = next_pixels;
+                if (active || dut.total_pixels !== pixels) fail("unexpected START or size");
+                frame++;
+                active = 1;
+                complete = 0;
+                sent = 0;
+                returned = 0;
+                stored = 0;
+                queued = 0;
+                cycles = 0;
+                work = 0;
+                waits = 0;
+                stalls = 0;
+                full_cycles = 0;
+                blocked = 0;
+                deadline = 1024 + 64'd1 * pixels * (32 * (dut.max_iter + 1) + 128);
+                for (int i = 0; i < pixels; i++) begin
+                    issued[i] = 0;
+                    seen[i] = 0;
+                end
+                $display("START frame=%0d case=%s dynamic=%b pixels=%0d", frame, image, dut.dynamic_mode, pixels);
+            end else if (active) begin
+                cycles++;
+                if (cycles > deadline) fail("frame timeout");
+                if (dut.core_computing[0]) work++;
+                if (dut.core_result_valid[0] && !dut.core_result_ready[0]) waits++;
+                if (dut.task_valid && !dut.task_ready) stalls++;
+                if (dut.fifo_full) full_cycles++;
+                if (dut.head_valid && !dut.head_ready) blocked++;
+
+                // 座標必須依序出現。Core 忙碌時，上游也必須保持同一筆封包。
+                if (dut.task_valid !== (sent < pixels)) fail("source valid");
+                if (dut.task_valid && dut.task_data !== tasks[sent])
+                    fail($sformatf("Task expected=%h", tasks[sent]));
+                if (cycles == 1 && !issue) fail("missing first issue");
+                if (issue) begin
+                    if (dut.core_task_data !== tasks[sent] || tasks[sent][79:48] !== sent)
+                        fail($sformatf("lane Task expected=%h", tasks[sent]));
+                    $fdisplay(trace_file, "%0d,%0d,issue,%0d,%h", frame, cycles, sent, dut.core_task_data);
+                    issued[sent] = 1;
+                    sent++;
+                    last_issue = cycles;
+                end
+
+                // 單核依派工順序回傳，仲裁器在同一次握手將完整 Result 送入 FIFO。
+                if (result_fire) begin
+                    if (returned >= sent || dut.core_result_data !== results[returned])
+                        fail($sformatf("Core ID=%0d expected=%h actual=%h",
+                                       returned, results[returned], dut.core_result_data));
+                    if (dut.arb_data !== dut.core_result_data)
+                        fail($sformatf("Arbiter expected=%h", dut.core_result_data));
+                    $fdisplay(trace_file, "%0d,%0d,core,%0d,%h", frame, cycles, returned, dut.core_result_data);
+                    $fdisplay(trace_file, "%0d,%0d,push,%0d,%h", frame, cycles, returned, dut.arb_data);
+                    returned++;
+                end
+
+                // 先檢查完整 ID，再看低 16 位地址，避免截位掩蓋越界。
+                if (pop) begin
+                    id = dut.head_data[47:16];
+                    if (queued != 1 || id != stored || id >= pixels || !issued[id] || seen[id])
+                        fail("unexpected FIFO head or duplicate ID");
+                    if (dut.head_data !== results[id] || bram_addr !== id[15:0] ||
+                        bram_wdata !== {16'd0, results[id][15:0]})
+                        fail($sformatf("BRAM expected ID=%0d Result=%h", id, results[id]));
+                    $fdisplay(trace_file, "%0d,%0d,pop,%0d,%h", frame, cycles, id, dut.head_data);
+                    $fdisplay(trace_file, "%0d,%0d,write,%0d,%h", frame, cycles, bram_addr, bram_wdata);
+                    memory[bram_addr] = bram_wdata;
+                    seen[id] = 1;
+                    stored++;
+                    if (stored == 1) first_write = cycles;
+                end
+                queued = queued + push - pop;
+                if (stored == pixels) begin
+                    last_write = 1;
+                    active = 0;
+                    complete = 1;
+                end
+            end
+
+            // 同一拍可同時派工和寫回。未交付的像素只可能留在 Core 或 FIFO。
+            #1;
+            // AW 和 W 收齊後，軟重置可能已拉低 Ready，下一個上升沿才會清除狀態。
+            if (dut.path_rst_n &&
+                $onehot({dut.core_task_ready[0], dut.core_computing[0], dut.core_result_valid[0]}) !== 1'b1)
+                fail("Core state");
+            if (dut.busy !== active || dut.done !== complete)
+                fail("busy/done must change on the last write");
+            if (active || complete) begin
+                if (dut.issued_pixels !== sent || dut.core_jobs !== sent ||
+                    dut.completed_pixels !== stored || dut.all_issued !== (sent == pixels))
+                    fail("pixel counters or all_issued");
+                if (dut.cycle_count !== cycles || dut.core_work_cycles !== work ||
+                    dut.core_wait_cycles !== waits || dut.sched_stalls !== stalls ||
+                    dut.fifo_full_cycles !== full_cycles || dut.out_stalls !== blocked)
+                    fail("cycle counters");
+                if (dut.fifo.count !== queued || queued > 1 || blocked != 0 || full_cycles != 0)
+                    fail("BRAM path occupancy or stall");
+                if (stored > sent || sent > pixels ||
+                    sent - stored !== queued + dut.core_computing[0] + dut.core_result_valid[0])
+                    fail("pixel conservation");
+            end
+
+            // 每幀只掃描有效範圍。即使舊值恰好相同，缺少寫入仍會被 seen 抓到。
+            if (last_write) begin
+                if (returned != pixels || queued != 0 || work + waits + sent > cycles)
+                    fail("incomplete drain or negative idle");
+                for (int i = 0; i < pixels; i++) begin
+                    if (!seen[i] || memory[i] !== {16'd0, results[i][15:0]})
+                        fail($sformatf("missing or incorrect word %0d", i));
+                end
+                finished++;
+                total_writes += stored;
+                $display("DONE frame=%0d writes=%0d last=%0d cycles=%0d work=%0d wait=%0d stalls=%0d full=%0d out=%0d first_latency=%0d drain=%0d",
+                         frame, stored, stored-1, cycles, work, waits, stalls, full_cycles,
+                         blocked, first_write-1, cycles-last_issue);
             end
         end
     end
 
-    task automatic run_point(input logic signed [23:0] x, input logic [31:0] iterations);
-        expected_x = x;
-        expected_word = iterations;
-        write_reg(12'h018, {8'd0, x});
-        write_reg(12'h000, 1);  // START
+    // 同步重置跨過三個上升沿。半筆寫入的 Valid 也必須撤下，不能帶到下一幀。
+    task automatic reset_bus;
+        rst_n = 0;
+        s_axi_awvalid = 0;
+        s_axi_wvalid = 0;
+        repeat (3) @(posedge clk);
+        @(negedge clk);
+        rst_n = 1;
+        s_axi_bready = 1;
+        s_axi_rready = 1;
+    endtask
+
+    task automatic check_completion;
         wait (dut.done === 1'b1);
+        repeat (8) @(negedge clk);
 
         // STATUS 的 done 和 all_issued 應為 1，busy 和 error 應為 0。
-        @(negedge clk);
         s_axi_araddr = 12'h004;
         s_axi_arvalid = 1;
         do @(posedge clk); while (s_axi_arready !== 1'b1);
@@ -180,37 +300,164 @@ module tb_mb_top;
         do @(posedge clk); while (s_axi_rvalid !== 1'b1);
         if (s_axi_rresp !== 2'b00 || s_axi_rdata !== 32'h6)
             fail($sformatf("STATUS expected=6 actual=%h", s_axi_rdata));
+    endtask
 
-        repeat (8) @(negedge clk);
-        if (writes != frame || bram_word_0 !== iterations)
-            fail("unexpected write count or stored value");
+    // 保留兩筆手算單點，沒有外部向量時仍可單獨驗證寫入與覆寫。
+    task automatic run_point(input logic signed [23:0] x, input logic [15:0] iterations);
+        next_pixels = 1;
+        tasks[0] = {32'd0, x, 24'd0};
+        results[0] = {32'd0, iterations};
+        write_reg(12'h018, {8'd0, x});
+        write_reg(12'h000, 1);
+        check_completion();
+    endtask
+
+    // AXI 設定和預期封包來自同一組固定測資。座標與步長以 signed Q4.20 編碼。
+    task automatic configure(
+        input string name,
+        input int width, height,
+        input int x_min, y_min, x_step, y_step,
+        input int max_iter,
+        input bit dynamic_mode
+    );
+        string directory;
+        image = name;
+        next_pixels = width * height;
+        directory = {vector_dir, "/t2/", name};
+        for (int i = 0; i < next_pixels; i++) begin
+            tasks[i] = 'x;
+            results[i] = 'x;
+        end
+        $readmemh({directory, "/task.hex"}, tasks, 0, next_pixels - 1);
+        $readmemh({directory, "/result.hex"}, results, 0, next_pixels - 1);
+
+        write_reg(12'h010, width);
+        write_reg(12'h014, height);
+        write_reg(12'h018, x_min);
+        write_reg(12'h01c, y_min);
+        write_reg(12'h020, x_step);
+        write_reg(12'h024, y_step);
+        write_reg(12'h028, max_iter);
+        write_reg(12'h02c, dynamic_mode);
+    endtask
+
+    task automatic start_and_check;
+        write_reg(12'h000, 1);
+        check_completion();
+    endtask
+
+    task automatic configure_grid(input bit dynamic_mode);
+        configure("grid12", 4, 3, -2097152, -1048576, 1048576, 1048576, 8, dynamic_mode);
     endtask
 
     initial begin
-        repeat (3) @(posedge clk);
-        @(negedge clk);
-        rst_n = 1;
-        s_axi_bready = 1;
-        s_axi_rready = 1;
+        logic [31:0] old_tail;
+        time last_edge;
+        bit full_run;
+        full_run = $value$plusargs("VECTORS=%s", vector_dir);
+        image = "reset";
+        trace_file = $fopen("events.csv", "w");
+        if (!trace_file) fail("cannot open events.csv");
+        $fdisplay(trace_file, "frame,cycle,event,id,payload");
+        for (int i = 0; i < 65536; i++)
+            memory[i] = 32'ha5000000 + i;
 
-        // 軟重置時資料路徑必須清空，但 AXI 仍應回覆這次寫入。
+        reset_bus();
         write_reg(12'h000, 2);
-
-        // 兩幀共用 1×1、M=8。Y_MIN 和兩個步長沿用 Reset 的 0。
         write_reg(12'h010, 1);
         write_reg(12'h014, 1);
         write_reg(12'h028, 8);
+        image = "plus1";
+        run_point(24'sh100000, 3);
+        image = "equal";
+        run_point(24'she00000, 8);
+        if (finished != 2 || total_writes != 2) fail("point count");
 
-        // Q4.20 的 1.0 是 2^20。第二幀僅改 X_MIN，不重置資料路徑。
-        run_point(24'sh100000, 3);  // c = 1，z 依序為 1、2、5
-        run_point(24'she00000, 8);  // c = -2，z 到達 2 後維持到上限
-        if (frame != 2 || writes != 2) fail("expected two frames and two writes");
-        $display("PASS suite=a case=A08 seed=N/A expected=2 observed=%0d errors=0", writes);
+        // 未指定向量目錄時只執行單點測試，不能將它視為完整回歸。
+        if (!full_run) begin
+            $fclose(trace_file);
+            $display("PASS suite=a case=A08 seed=N/A expected=2 observed=%0d errors=0", total_writes);
+            $finish;
+        end
+
+        for (int mode = 0; mode <= 1; mode++) begin
+            // 依序傳入寬、高、起點、步長、迭代上限與排程模式。
+            configure_grid(mode);
+            start_and_check();
+            configure("1x9", 1, 9, 0, 2097152, 0, -524288, 8, mode);
+            start_and_check();
+            configure("7x1", 7, 1, -3145728, 0, 1048576, 0, 8, mode);
+            start_and_check();
+            configure("17x13", 17, 13, 2097152, -1572864, -262144, 262144, 16, mode);
+            start_and_check();
+
+            // 大圖最後一筆寫入 word 65535，小圖只允許覆寫 word 0。
+            configure("256x256", 256, 256, 2097152, 2097152, 0, 0, 8, mode);
+            start_and_check();
+            old_tail = memory[65535];
+            configure("1x1", 1, 1, 1048576, 0, 0, 0, 8, mode);
+            start_and_check();
+            if (memory[65535] !== old_tail) fail("small frame changed old tail");
+        end
+
+        // 最後一筆進入 FIFO 後，讓 AW/W 在寫回當拍被接收。
+        // 下一拍才提交 START，此時前幀 busy 剛解除，設定和向量都不必改。
+        configure_grid(0);
+        write_reg(12'h000, 1);
+        wait (dut.head_valid && dut.head_data[47:16] == 11);
+        fork
+            write_reg(12'h000, 1);
+            begin
+                @(posedge clk);
+                if (!pop || dut.completed_pixels !== 11) fail("expected last write");
+                last_edge = $time;
+                @(posedge clk);
+                if (!dut.start || !dut.done || dut.busy) fail("missed earliest restart");
+                $display("RESTART last_write=%0d start=%0d", last_edge, $time);
+            end
+        join
+        check_completion();
+
+        // 分別在派工、計算和末筆即將寫回時中止，再測只有 AW 或 W 的半筆交易。
+        // 每次都用完整的小圖重跑，不依賴 Reset 擦除 BRAM 內容。
+        for (int phase = 0; phase < 5; phase++) begin
+            if (phase < 3) write_reg(12'h000, 1);
+            case (phase)
+                0: do @(negedge clk); while (!(issue && sent == 1));
+                1: do @(negedge clk); while (!(dut.core_computing[0] && stored >= 2));
+                2: do @(negedge clk); while (!(pop && stored == 11));
+                3: begin
+                    @(negedge clk);
+                    s_axi_awaddr = 0;
+                    s_axi_awvalid = 1;
+                    @(negedge clk);
+                    if (s_axi_awready || !s_axi_wready) fail("expected buffered AW");
+                end
+                4: begin
+                    @(negedge clk);
+                    s_axi_wdata = 1;
+                    s_axi_wvalid = 1;
+                    @(negedge clk);
+                    if (s_axi_wready || !s_axi_awready) fail("expected buffered W");
+                end
+            endcase
+            $display("RESET phase=%0d frame=%0d sent=%0d stored=%0d", phase, frame, sent, stored);
+            reset_bus();
+            configure_grid(0);
+            start_and_check();
+        end
+
+        $fclose(trace_file);
+        // 兩個單點、兩輪各六種尺寸、連續兩幀，以及五次復原。中止幀不計入總筆數。
+        if (finished != 21 || aborted != 3 || total_writes != 131658)
+            fail($sformatf("finished=%0d aborted=%0d writes=%0d", finished, aborted, total_writes));
+        $display("PASS suite=a case=A09 seed=N/A expected=131658 observed=%0d errors=0", total_writes);
         $finish;
     end
 
+    // 額外限制整場模擬時間，涵蓋 AXI 未回應或 START 未生效的情況。
     initial begin
-        repeat (4096) @(posedge clk);
+        repeat (2000000) @(posedge clk);
         fail("timeout");
     end
 endmodule
