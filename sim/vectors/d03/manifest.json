@@ -1,0 +1,547 @@
+{
+  "spec": "S1.0 RC1 \u00b7 collaboration rev3",
+  "generator": "D03-v1 MT19937 getrandbits32 rejection sampling",
+  "random_replay": "python scripts/verify/run.py vectors --case d03",
+  "seeds": [
+    7,
+    42,
+    2026
+  ],
+  "points_per_seed": 1000,
+  "random": [
+    {
+      "seed": 7,
+      "points": 1000,
+      "points_sha256": "a718c2f4d39881263f8785d000ed6e839c320ae13fb1abc42df4bb7fdbdd4806",
+      "sample": {
+        "seed": 7,
+        "index": 1,
+        "case": "point_0001",
+        "pixel_id": 0,
+        "cx_raw": 206337,
+        "cy_raw": -810348,
+        "M": 209,
+        "W": 24,
+        "n": 5,
+        "task_hex": "00000000032601F3A294",
+        "result_hex": "000000000005"
+      },
+      "trace_sha256": "89d4daf9e931373a3214a95c8c483489349a4fb7d146438b63ab3c8c2985c308"
+    },
+    {
+      "seed": 42,
+      "points": 1000,
+      "points_sha256": "62fda04088e49ced7ab18a11cba0f62e6b655b0db3b40c30769fc153a2006303",
+      "sample": {
+        "seed": 42,
+        "index": 12,
+        "case": "point_0012",
+        "pixel_id": 0,
+        "cx_raw": 447331,
+        "cy_raw": -363270,
+        "M": 32,
+        "W": 24,
+        "n": 32,
+        "task_hex": "0000000006D363FA74FA",
+        "result_hex": "000000000020"
+      },
+      "trace_sha256": "ebf04faab1a2ad659b4ea722181f7a2d5036e9af8abc1163d31a76052883673a"
+    },
+    {
+      "seed": 2026,
+      "points": 1000,
+      "points_sha256": "c0c6f3bf1939bd5da9a8300ffcad1f242c45f387274aa28ab4209e84230f5f86",
+      "sample": {
+        "seed": 2026,
+        "index": 1,
+        "case": "point_0001",
+        "pixel_id": 0,
+        "cx_raw": -316045,
+        "cy_raw": -602402,
+        "M": 152,
+        "W": 24,
+        "n": 152,
+        "task_hex": "00000000FB2D73F6CEDE",
+        "result_hex": "000000000098"
+      },
+      "trace_sha256": "3f21cd607158a8a29392faed74471a0ccb0fea2a99ac43442d770a9e338cff5d"
+    }
+  ],
+  "directed": {
+    "zero": {
+      "P": 1,
+      "T": 8,
+      "H": 8,
+      "caps": 1,
+      "sha256": {
+        "config.json": "e9cb5ab06e18e34384719ab494665336bb55472199d947ce109adc57bd87b09f",
+        "task.hex": "dc9b32a0665df4784318cbc2a8d48d2d6fe9cc2c28a0a8b797d516bb21de161f",
+        "result.hex": "9005c448402dbed42bb01f9312403423764e21b0d9b1d6a97a44e7135cad6e83"
+      }
+    },
+    "limit": {
+      "P": 1,
+      "T": 65535,
+      "H": 65535,
+      "caps": 1,
+      "sha256": {
+        "config.json": "e1f99978c980a7bde3f6f68fc23e515f01f107ebbd7c04d8c9023089a55f0213",
+        "task.hex": "dc9b32a0665df4784318cbc2a8d48d2d6fe9cc2c28a0a8b797d516bb21de161f",
+        "result.hex": "dccb82f2e1c40fd044dc5522c44fa84bf10a3e0fc3ba88d8afac6337f2e5d39e"
+      }
+    },
+    "equal": {
+      "P": 1,
+      "T": 8,
+      "H": 8,
+      "caps": 1,
+      "sha256": {
+        "config.json": "769a0b848e2c3dfe38951ddfae3f7c1b40618871ba83dff02ca9b499e0844314",
+        "task.hex": "252ec406ee4da29734f9b080168d23f28f8664ea156a789dc9932a9183377a4a",
+        "result.hex": "9005c448402dbed42bb01f9312403423764e21b0d9b1d6a97a44e7135cad6e83"
+      }
+    },
+    "plus2": {
+      "P": 1,
+      "T": 2,
+      "H": 2,
+      "caps": 0,
+      "sha256": {
+        "config.json": "5986ab090613ce0f97f134c8eb789fb5fcc269b853693ec4315eed2a08b5e88e",
+        "task.hex": "9aa2f30d40af3f58cb9e32721496784cb8cdef283038f3a0df2c3836e37ea8ab",
+        "result.hex": "3ecd7db94b6fbccb6ff5e001ce0788f7a818fa34876ac914d51b6da7957f1ab4"
+      }
+    },
+    "plus1": {
+      "P": 1,
+      "T": 3,
+      "H": 3,
+      "caps": 0,
+      "sha256": {
+        "config.json": "9ff827fda1b15f4fbf35f2b0f40b0ac4392895280dda683b6b0baf95f0f18aef",
+        "task.hex": "2fe5bde8380c7ecf0230775155cdf2d45e1078a65f63c015a98e51f81a353ed0",
+        "result.hex": "3b7a4e60ab0f5505dc399a712d3b6a00f1a11e45ff0f87640a854beca0a4c127"
+      }
+    },
+    "imag": {
+      "P": 1,
+      "T": 2,
+      "H": 2,
+      "caps": 0,
+      "sha256": {
+        "config.json": "d05f52b6353884b3e12e945827387a3993bcfbf80764d2c36c67f0c82618c899",
+        "task.hex": "d3a3a93d49da9e5fe6f67584827349998cb551d95f0d253e1e1cedb1f4fa87f7",
+        "result.hex": "3ecd7db94b6fbccb6ff5e001ce0788f7a818fa34876ac914d51b6da7957f1ab4"
+      }
+    },
+    "first": {
+      "P": 1,
+      "T": 1,
+      "H": 1,
+      "caps": 0,
+      "sha256": {
+        "config.json": "82fd5300964762ecdecb02a62dc4f0b00c0cf1a7fc0e16d6b8ed61fee33e5fc4",
+        "task.hex": "fcb00e6b4f9d62ef8f27c155722255d29dd418d28f38f46cceb581239ef2e753",
+        "result.hex": "78d90d51d09c8ab7ac9ee9ee51b05a99018f7aaa98a7d7ccf72130c53d97a23d"
+      }
+    },
+    "cap": {
+      "P": 1,
+      "T": 1,
+      "H": 1,
+      "caps": 1,
+      "sha256": {
+        "config.json": "83d78f1999e3f5a6f849f393633602d0f745c62956f28e466159418c406d9821",
+        "task.hex": "75bc6b1399ed6d224e67d6f252078c83632708adfa3553cca3328eb4a5b50f46",
+        "result.hex": "78d90d51d09c8ab7ac9ee9ee51b05a99018f7aaa98a7d7ccf72130c53d97a23d"
+      }
+    },
+    "mix": {
+      "P": 1,
+      "T": 33,
+      "H": 33,
+      "caps": 0,
+      "sha256": {
+        "config.json": "781dfc2c03bbae19211ac176275e09256f99816bc790d51c589df873e879128d",
+        "task.hex": "658b47e9320f75e99b73980158675243969162e6f9b72144bc4d40cbf4c19d3e",
+        "result.hex": "d05b01df8e1c041c4558a7421f81fe30385c250548f371b7035895057216f746"
+      }
+    },
+    "round": {
+      "P": 1,
+      "T": 46,
+      "H": 46,
+      "caps": 0,
+      "sha256": {
+        "config.json": "33510f2564896cedb65063c0ae5769c8446224f83ec699b45b1a3d0953270cb4",
+        "task.hex": "d5a529fa08233652a4e92a97ed7df795f49a9a217ce251d59e5b494e77658fe1",
+        "result.hex": "3cd692275e193f575f0eb4cab4c144c33c0d0e8eca6518b95455e9a9d696b895"
+      }
+    }
+  },
+  "shapes": {
+    "1x1": {
+      "config": {
+        "width": 1,
+        "height": 1,
+        "x_min": 1048576,
+        "y_min": 0,
+        "x_step": 0,
+        "y_step": 0,
+        "max_iter": 8,
+        "core_w": 24
+      },
+      "P": 1,
+      "T": 3,
+      "H": 3,
+      "caps": 0,
+      "sha256": {
+        "config.json": "9ff827fda1b15f4fbf35f2b0f40b0ac4392895280dda683b6b0baf95f0f18aef",
+        "task.hex": "2fe5bde8380c7ecf0230775155cdf2d45e1078a65f63c015a98e51f81a353ed0",
+        "result.hex": "3b7a4e60ab0f5505dc399a712d3b6a00f1a11e45ff0f87640a854beca0a4c127"
+      },
+      "last_id": 0,
+      "last_bram_byte_offset": 0
+    },
+    "1x9": {
+      "config": {
+        "width": 1,
+        "height": 9,
+        "x_min": 0,
+        "y_min": 2097152,
+        "x_step": 0,
+        "y_step": -524288,
+        "max_iter": 8,
+        "core_w": 24
+      },
+      "P": 9,
+      "T": 48,
+      "H": 240,
+      "caps": 5,
+      "sha256": {
+        "config.json": "aa2772f9ee3c8719d2c8eb0a8976bfc10947e16e3b05cb09c11d9b3e39a44a50",
+        "task.hex": "5de0e0033016684fbb8942b2ce1db3a83f05f17b25ebf7c1f6f9e8ca3f0a2d13",
+        "result.hex": "52c5dc5562f7594a7636c3f5a646a1045fb5e027b44bfe655dc25b649786c771"
+      },
+      "last_id": 8,
+      "last_bram_byte_offset": 32
+    },
+    "7x1": {
+      "config": {
+        "width": 7,
+        "height": 1,
+        "x_min": -3145728,
+        "y_min": 0,
+        "x_step": 1048576,
+        "y_step": 0,
+        "max_iter": 8,
+        "core_w": 24
+      },
+      "P": 7,
+      "T": 31,
+      "H": 107,
+      "caps": 3,
+      "sha256": {
+        "config.json": "df1c495241a367d1311f15c0362daf65e0fe1eb9aab58ef4e89799a51c961c13",
+        "task.hex": "21cd3577fcd2177eba7fdd33cb41107d5f44f7dd8fa45ed6d50dcd768944ea10",
+        "result.hex": "88af42fbeeb523bcb2e327894bfe02f7d5f1928b31e1c155fbea587df6e1ff13"
+      },
+      "last_id": 6,
+      "last_bram_byte_offset": 24
+    },
+    "grid12": {
+      "config": {
+        "width": 4,
+        "height": 3,
+        "x_min": -2097152,
+        "y_min": -1048576,
+        "x_step": 1048576,
+        "y_step": 1048576,
+        "max_iter": 8,
+        "core_w": 24
+      },
+      "P": 12,
+      "T": 55,
+      "H": 358,
+      "caps": 5,
+      "sha256": {
+        "config.json": "abbe64e80b109e13d939f6a46c9a66ce6e16d34cfb4dc92a2aae60e35103bb77",
+        "task.hex": "cc36da03fb0a8a4ab39d7197452a1d678c1e01f0461cada53fe0469dbbddc54c",
+        "result.hex": "b26e3a49e91ff0e59b542f756c7326dc693196b6c381b154cbd8d076f330865c"
+      },
+      "last_id": 11,
+      "last_bram_byte_offset": 44
+    },
+    "17x13": {
+      "config": {
+        "width": 17,
+        "height": 13,
+        "x_min": 2097152,
+        "y_min": -1572864,
+        "x_step": -262144,
+        "y_step": 262144,
+        "max_iter": 16,
+        "core_w": 24
+      },
+      "P": 221,
+      "T": 1021,
+      "H": 114414,
+      "caps": 34,
+      "sha256": {
+        "config.json": "4eec224a2a33b5148479f1aba90909be104a7631026d49e273e917d9aa4e1cf5",
+        "task.hex": "0ae8cbd29f648faa4d06bc5a9f13e7d7d815ed1a592a07be90c38f3c603b03e7",
+        "result.hex": "1dbdc6e4307769dc845abc90e5fc2521cdf0e8f2e9e577f7f9d9c0267a70af4a"
+      },
+      "last_id": 220,
+      "last_bram_byte_offset": 880
+    },
+    "256x256": {
+      "config": {
+        "width": 256,
+        "height": 256,
+        "x_min": 2097152,
+        "y_min": 2097152,
+        "x_step": 0,
+        "y_step": 0,
+        "max_iter": 8,
+        "core_w": 24
+      },
+      "P": 65536,
+      "T": 65536,
+      "H": 2147516416,
+      "caps": 0,
+      "sha256": {
+        "config.json": "961faf90ce03885e2608cf30bb3815f65adfb35b0c81692b130a6416c0f6bc49",
+        "task.hex": "68308c9cc895645b0749a5b2fbd5ec37d6b2eca7ff3f55b6ea8829a7eea4263f",
+        "result.hex": "d868228a83b06180dbbb3b09947facd1430ac13755396ab302914b250fe8515c"
+      },
+      "last_id": 65535,
+      "last_bram_byte_offset": 262140
+    }
+  },
+  "windows": {
+    "overview": {
+      "config": {
+        "width": 256,
+        "height": 192,
+        "x_min": -2097152,
+        "y_min": -1179648,
+        "x_step": 12288,
+        "y_step": 12288,
+        "max_iter": 128,
+        "core_w": 24
+      },
+      "P": 49152,
+      "T": 1660485,
+      "H": 41030711017,
+      "caps": 11235,
+      "sha256": {
+        "config.json": "1a4f33a60fd65d54f1a80e4273e8c68c661c685df40a6e96349f84edac5498a4",
+        "task.hex": "71fe0458269caf161f753b57708e830d8cfa836e9ea4d5ca1a957290a56a8908",
+        "result.hex": "edf8672ad64986c93377612223753ae470485ca59ae39f7a22344c3137f78a2c"
+      }
+    },
+    "boundary": {
+      "config": {
+        "width": 256,
+        "height": 192,
+        "x_min": -838861,
+        "y_min": 52428,
+        "x_step": 512,
+        "y_step": 512,
+        "max_iter": 128,
+        "core_w": 24
+      },
+      "P": 49152,
+      "T": 5528621,
+      "H": 128911037698,
+      "caps": 40387,
+      "sha256": {
+        "config.json": "3f660888967c5697fe82db386d1ba9be4944f50b9f02a2b64aad690a15cc693d",
+        "task.hex": "4d67d2e4f62a6f8c769c37786b0034a793020b63511867424d88b3f7c9cb8694",
+        "result.hex": "7de5e83bbe2f71ee40018340df24339659e87c565b44eefbe3b00a534baad8e6"
+      }
+    },
+    "exterior": {
+      "config": {
+        "width": 256,
+        "height": 192,
+        "x_min": 2359296,
+        "y_min": -262144,
+        "x_step": 2048,
+        "y_step": 2048,
+        "max_iter": 128,
+        "core_w": 24
+      },
+      "P": 49152,
+      "T": 49152,
+      "H": 1207984128,
+      "caps": 0,
+      "sha256": {
+        "config.json": "74579db5cf08390c3107004760e12b73e8fdaac374dfe0803e2bab038a054122",
+        "task.hex": "85fe94c6db35a2a0f73baaf3da42422ca0014353c1962af262561cd5ea0dca9e",
+        "result.hex": "6e09da4f26dd99dd185273e12dc3071998f6727a9feb437c225e668abb1e4100"
+      }
+    }
+  },
+  "round_packet_example": {
+    "not_a_frame": true,
+    "task_hex": "00000005E9C28F0051EB",
+    "result_hex": "00000005002E",
+    "trace_sha256": "473dd84875d1198171e48d51dc8535c8ada8411c527c5d8a1f3b15e92afd7b84"
+  },
+  "t3": {
+    "configuration": [
+      {
+        "case": "width_zero",
+        "config": {
+          "width": 0,
+          "height": 3,
+          "x_min": -2097152,
+          "y_min": -1048576,
+          "x_step": 1048576,
+          "y_step": 1048576,
+          "max_iter": 8,
+          "core_w": 24
+        },
+        "expected_error": 3,
+        "software_result": "REJECT",
+        "detail": "width must be an integer in [1, 4096]"
+      },
+      {
+        "case": "height_zero",
+        "config": {
+          "width": 4,
+          "height": 0,
+          "x_min": -2097152,
+          "y_min": -1048576,
+          "x_step": 1048576,
+          "y_step": 1048576,
+          "max_iter": 8,
+          "core_w": 24
+        },
+        "expected_error": 3,
+        "software_result": "REJECT",
+        "detail": "height must be an integer in [1, 4096]"
+      },
+      {
+        "case": "width_4097",
+        "config": {
+          "width": 4097,
+          "height": 3,
+          "x_min": -2097152,
+          "y_min": -1048576,
+          "x_step": 1048576,
+          "y_step": 1048576,
+          "max_iter": 8,
+          "core_w": 24
+        },
+        "expected_error": 3,
+        "software_result": "REJECT",
+        "detail": "width must be an integer in [1, 4096]"
+      },
+      {
+        "case": "height_4097",
+        "config": {
+          "width": 4,
+          "height": 4097,
+          "x_min": -2097152,
+          "y_min": -1048576,
+          "x_step": 1048576,
+          "y_step": 1048576,
+          "max_iter": 8,
+          "core_w": 24
+        },
+        "expected_error": 3,
+        "software_result": "REJECT",
+        "detail": "height must be an integer in [1, 4096]"
+      },
+      {
+        "case": "pixels_65792",
+        "config": {
+          "width": 257,
+          "height": 256,
+          "x_min": -2097152,
+          "y_min": -1048576,
+          "x_step": 1048576,
+          "y_step": 1048576,
+          "max_iter": 8,
+          "core_w": 24
+        },
+        "expected_error": 3,
+        "software_result": "REJECT",
+        "detail": "pixel count must be an integer in [1, 65536]"
+      },
+      {
+        "case": "M_zero",
+        "config": {
+          "width": 4,
+          "height": 3,
+          "x_min": -2097152,
+          "y_min": -1048576,
+          "x_step": 1048576,
+          "y_step": 1048576,
+          "max_iter": 0,
+          "core_w": 24
+        },
+        "expected_error": 4,
+        "software_result": "REJECT",
+        "detail": "max_iter must be an integer in [1, 65535]"
+      },
+      {
+        "case": "x_endpoint_above",
+        "config": {
+          "width": 2,
+          "height": 3,
+          "x_min": 3145728,
+          "y_min": -1048576,
+          "x_step": 1,
+          "y_step": 1048576,
+          "max_iter": 8,
+          "core_w": 24
+        },
+        "expected_error": 5,
+        "software_result": "REJECT",
+        "detail": "x endpoint must be an integer in [-3145728, 3145728]"
+      },
+      {
+        "case": "y_endpoint_below",
+        "config": {
+          "width": 4,
+          "height": 2,
+          "x_min": -2097152,
+          "y_min": -3145728,
+          "x_step": 1048576,
+          "y_step": -1,
+          "max_iter": 8,
+          "core_w": 24
+        },
+        "expected_error": 5,
+        "software_result": "REJECT",
+        "detail": "y endpoint must be an integer in [-3145728, 3145728]"
+      }
+    ],
+    "protocol": [
+      {
+        "case": "busy_write",
+        "expected_error": 1,
+        "expected_bresp": "OKAY",
+        "status": "NOT_RUN"
+      },
+      {
+        "case": "wrong_command",
+        "cmd": 3,
+        "expected_error": 2,
+        "expected_bresp": "OKAY",
+        "status": "NOT_RUN"
+      },
+      {
+        "case": "wrong_address",
+        "offset": 92,
+        "expected_bresp": "SLVERR",
+        "expected_error": "unchanged",
+        "status": "NOT_RUN"
+      }
+    ]
+  }
+}

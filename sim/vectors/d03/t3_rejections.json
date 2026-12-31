@@ -1,0 +1,154 @@
+{
+  "configuration": [
+    {
+      "case": "width_zero",
+      "config": {
+        "width": 0,
+        "height": 3,
+        "x_min": -2097152,
+        "y_min": -1048576,
+        "x_step": 1048576,
+        "y_step": 1048576,
+        "max_iter": 8,
+        "core_w": 24
+      },
+      "expected_error": 3,
+      "software_result": "REJECT",
+      "detail": "width must be an integer in [1, 4096]"
+    },
+    {
+      "case": "height_zero",
+      "config": {
+        "width": 4,
+        "height": 0,
+        "x_min": -2097152,
+        "y_min": -1048576,
+        "x_step": 1048576,
+        "y_step": 1048576,
+        "max_iter": 8,
+        "core_w": 24
+      },
+      "expected_error": 3,
+      "software_result": "REJECT",
+      "detail": "height must be an integer in [1, 4096]"
+    },
+    {
+      "case": "width_4097",
+      "config": {
+        "width": 4097,
+        "height": 3,
+        "x_min": -2097152,
+        "y_min": -1048576,
+        "x_step": 1048576,
+        "y_step": 1048576,
+        "max_iter": 8,
+        "core_w": 24
+      },
+      "expected_error": 3,
+      "software_result": "REJECT",
+      "detail": "width must be an integer in [1, 4096]"
+    },
+    {
+      "case": "height_4097",
+      "config": {
+        "width": 4,
+        "height": 4097,
+        "x_min": -2097152,
+        "y_min": -1048576,
+        "x_step": 1048576,
+        "y_step": 1048576,
+        "max_iter": 8,
+        "core_w": 24
+      },
+      "expected_error": 3,
+      "software_result": "REJECT",
+      "detail": "height must be an integer in [1, 4096]"
+    },
+    {
+      "case": "pixels_65792",
+      "config": {
+        "width": 257,
+        "height": 256,
+        "x_min": -2097152,
+        "y_min": -1048576,
+        "x_step": 1048576,
+        "y_step": 1048576,
+        "max_iter": 8,
+        "core_w": 24
+      },
+      "expected_error": 3,
+      "software_result": "REJECT",
+      "detail": "pixel count must be an integer in [1, 65536]"
+    },
+    {
+      "case": "M_zero",
+      "config": {
+        "width": 4,
+        "height": 3,
+        "x_min": -2097152,
+        "y_min": -1048576,
+        "x_step": 1048576,
+        "y_step": 1048576,
+        "max_iter": 0,
+        "core_w": 24
+      },
+      "expected_error": 4,
+      "software_result": "REJECT",
+      "detail": "max_iter must be an integer in [1, 65535]"
+    },
+    {
+      "case": "x_endpoint_above",
+      "config": {
+        "width": 2,
+        "height": 3,
+        "x_min": 3145728,
+        "y_min": -1048576,
+        "x_step": 1,
+        "y_step": 1048576,
+        "max_iter": 8,
+        "core_w": 24
+      },
+      "expected_error": 5,
+      "software_result": "REJECT",
+      "detail": "x endpoint must be an integer in [-3145728, 3145728]"
+    },
+    {
+      "case": "y_endpoint_below",
+      "config": {
+        "width": 4,
+        "height": 2,
+        "x_min": -2097152,
+        "y_min": -3145728,
+        "x_step": 1048576,
+        "y_step": -1,
+        "max_iter": 8,
+        "core_w": 24
+      },
+      "expected_error": 5,
+      "software_result": "REJECT",
+      "detail": "y endpoint must be an integer in [-3145728, 3145728]"
+    }
+  ],
+  "protocol": [
+    {
+      "case": "busy_write",
+      "expected_error": 1,
+      "expected_bresp": "OKAY",
+      "status": "NOT_RUN"
+    },
+    {
+      "case": "wrong_command",
+      "cmd": 3,
+      "expected_error": 2,
+      "expected_bresp": "OKAY",
+      "status": "NOT_RUN"
+    },
+    {
+      "case": "wrong_address",
+      "offset": 92,
+      "expected_bresp": "SLVERR",
+      "expected_error": "unchanged",
+      "status": "NOT_RUN"
+    }
+  ]
+}
