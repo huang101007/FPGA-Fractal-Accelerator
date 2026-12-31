@@ -26,7 +26,7 @@ module tb_task_scheduler #(parameter integer N = 4);
     // 儲存目前測試名稱，最多 10 個 ASCII 字元
     logic [8*10-1:0] test_name;
 
-    // Directed tests and stub runs exercise the same scheduler.
+    // use_stubs=0 由 tick 逐拍指定輸入，切為 1 後改由 Source 和各 Core 自行握手。
     bit use_stubs;
     integer seed, frame, completed, trace_fd;
     bit [31:0] job_count;
@@ -60,7 +60,6 @@ module tb_task_scheduler #(parameter integer N = 4);
 
     always #5 clk = ~clk;
 
-
     // ==================== 錯誤處理 ====================
 
     // 測試失敗時，印出當下的訊號與測試資訊
@@ -73,15 +72,13 @@ module tb_task_scheduler #(parameter integer N = 4);
         // 印出重播測試的指令，並強制終止模擬
         $fatal(1, "pointer_before=%0d pointer_now=%0d grant=%b fire=%b Replay: xsim sched%0d -R",
                expected_ptr, dut.rr_ptr, core_task_valid, fire, N);
-
     endtask
-
 
     // ==================== 單週期驗證 ====================
 
     // 每次呼叫 tick()，提供 Ready 訊號並驗證一個時脈週期
     // 輸入訊號於下降沿修改，握手結果於上升沿取樣
-    // expected 系列參數為Expected Result
+    // expected_valid 是選中的 lane，expected_fire 是當拍實際能接收的 lane。
 
     task automatic tick(
         input logic [N-1:0] ready_mask,
@@ -108,9 +105,8 @@ module tb_task_scheduler #(parameter integer N = 4);
         // 5. 是否最多只有一顆 Core 接收任務
         // 使用 !== 避免未知狀態 X、Z 被忽略
 
-        if (core_task_valid !== expected_valid ||fire !== expected_fire ||task_ready !== (|expected_fire) ||
-            (task_valid && task_ready) !== (|expected_fire) ||!$onehot0(fire))
-
+        if (core_task_valid !== expected_valid || fire !== expected_fire || task_ready !== (|expected_fire) ||
+            (task_valid && task_ready) !== (|expected_fire) || !$onehot0(fire))
             fail($sformatf(
                 "expected lane mask=%b fire=%b actual fire=%b",
                 expected_valid, expected_fire, fire
@@ -118,7 +114,6 @@ module tb_task_scheduler #(parameter integer N = 4);
 
         // 逐一檢查每顆 Core
         for (int i = 0; i < N; i++) begin
-
             // 記錄該 Core 成功接收的任務數量
             if (fire[i]) lane_count[i]++;
             if (dynamic_mode && expected_fire[i]) expected_ptr = (i+1) % N;
@@ -132,13 +127,11 @@ module tb_task_scheduler #(parameter integer N = 4);
             // 即使尚未完成握手，只要 Valid 為 1，資料就必須正確
             if (expected_valid[i] &&
                 core_task_data[80*i +: 80] !== expected_data)
-
                 fail($sformatf(
                     "lane=%0d expected=%h actual=%h",
                     i, expected_data,
                     core_task_data[80*i +: 80]
                 ));
-
         end
 
         // 若有任意一顆 Core 完成握手，增加總傳輸數量
@@ -148,9 +141,7 @@ module tb_task_scheduler #(parameter integer N = 4);
         // 等待下降沿，讓呼叫者可以安全修改下一週期的輸入
         @(negedge clk);
         if (dut.rr_ptr !== expected_ptr) fail("pointer after edge");
-
     endtask
-
 
     // ==================== 初始化測試環境 ====================
 
@@ -192,9 +183,7 @@ module tb_task_scheduler #(parameter integer N = 4);
         start = 1;
         tick('1, '0, '0, '0);
         start = 0;
-
     endtask
-
 
     // ==================== T1：靜態與動態排程比較 ====================
 
@@ -213,13 +202,10 @@ module tb_task_scheduler #(parameter integer N = 4);
         // Ready Mask、Expected Valid、Expected Fire、Expected Data
 
         if (mode) begin
-
             // 動態排程：只有 Core 2 空閒
             // 預期直接將任務分配給 Core 2
             tick(4'b0100, 4'b0100, 4'b0100, T1);
-
         end else begin
-
             // 靜態排程：4 % 4 = 0，只能分配給 Core 0
             // 前三個週期 Core 0 忙碌，即使 Core 2 空閒也必須等待
             repeat (3)
@@ -227,7 +213,6 @@ module tb_task_scheduler #(parameter integer N = 4);
 
             // 第四個週期 Core 0 可用，完成任務傳輸
             tick(4'b0101, 4'b0001, 4'b0001, T1);
-
         end
 
         // 停止提供任務，確認不會發生額外的傳輸
@@ -242,9 +227,7 @@ module tb_task_scheduler #(parameter integer N = 4);
             "PASS suite=a case=%0s seed=N/A expected=1 observed=%0d errors=0",
             test_name, received
         );
-
     endtask
-
 
     // ==================== 完整靜態排程測試 ====================
 
@@ -264,7 +247,6 @@ module tb_task_scheduler #(parameter integer N = 4);
 
         // 依序發送 12 筆任務，Pixel ID 為 0~11
         for (int id = 0; id < 12; id++) begin
-
             // Independent Oracle（獨立驗證基準）
             // 對 2 的次方取餘數，等效於使用 Bitwise AND
             // id & (N-1) 等效於 id % N
@@ -284,12 +266,10 @@ module tb_task_scheduler #(parameter integer N = 4);
             // 在 Pixel ID = 4 時，刻意製造 Backpressure
             // 確認目標 Core 忙碌時不會錯誤分配或遺失任務
             if (id == 4) begin
-
                 repeat (2) begin
                     tick('0, single_dynamic ? '0 : target, '0, packet);
                     tick(~target, single_dynamic ? '0 : target, '0, packet);
                 end
-
             end
 
             // 所有 Core 都可用，只有目標 Core 應完成握手
@@ -298,7 +278,6 @@ module tb_task_scheduler #(parameter integer N = 4);
             // 檢查目前成功傳輸的累計任務數
             if (received != id+1)
                 fail("incorrect running count");
-
         end
 
         // 停止發送任務，確認沒有多餘的傳輸
@@ -307,7 +286,6 @@ module tb_task_scheduler #(parameter integer N = 4);
 
         // 驗證 12 筆任務是否平均分配至所有 Core
         for (int i = 0; i < N; i++) begin
-
             if (lane_count[i] != 12/N)
                 fail($sformatf(
                     "lane=%0d expected=%0d actual=%0d",
@@ -318,7 +296,6 @@ module tb_task_scheduler #(parameter integer N = 4);
                 "N=%0d lane=%0d received=%0d",
                 N, i, lane_count[i]
             );
-
         end
 
         if (single_dynamic)
@@ -327,9 +304,7 @@ module tb_task_scheduler #(parameter integer N = 4);
             "PASS suite=a case=static%0d seed=N/A expected=12 observed=%0d errors=0",
             N, received
         );
-
     endtask
-
 
     task automatic run_rr;
         logic [N-1:0] target;
@@ -350,7 +325,7 @@ module tb_task_scheduler #(parameter integer N = 4);
         tick('1, 1, 1, task_data);
         task_valid = 0;
         tick('1, '0, '0, '0);
-        // Keep a nonzero pointer across idle and stall, then restart without reset.
+        // Idle 與 Stall 應保留搜尋起點。接著只送 Start，確認下一幀從 lane 0 開始。
         task_valid = 1;
         task_data = T1 + 2;
         tick('0, '0, '0, task_data);
@@ -371,7 +346,8 @@ module tb_task_scheduler #(parameter integer N = 4);
         $display("PASS suite=a case=rr%0d seed=N/A expected=13 observed=%0d errors=0", N, received);
     endtask
 
-    // Absolute result deadlines reconstruct idle lanes independently of DUT grants.
+    // Reference Model 自行推算每個 Core 的狀態，避免拿 DUT 的輸出當作預期值。
+    // owner=-1 表示空閒，due 是最早可交付的週期，gap 記錄連續停頓拍數。
     integer due [0:N-1], owner [0:N-1], gap [0:N-1];
     bit [4095:0] seen;
     bit all_busy, high_only, wrapped;
@@ -382,20 +358,18 @@ module tb_task_scheduler #(parameter integer N = 4);
         packet_for = {id[31:0], 12'hF00, id[11:0], 24'h012345 - id[23:0]};
     endfunction
 
-    function automatic integer latency(input integer id);
-        latency = (id % 2) ? 1 : ((id % 4) ? 5 : 9);
-    endfunction
-
+    // 每次呼叫對應一個上升沿。先比對當拍訊號，再更新模型，最後在下降沿核對指標。
     task automatic model_step;
         logic [N-1:0] free_mask, want_valid, want_fire;
-        integer winner, id, pointer_before;
+        integer winner, id, pointer_before, latency;
         @(posedge clk);
         cycle++;
         pointer_before = expected_ptr;
         free_mask = '0;
         for (int i = 0; i < N; i++) free_mask[i] = (owner[i] == -1);
 
-        // Pick the lowest eligible index at/above the pointer, then wrap.
+        // 先找繞回時的候選者，再優先選擇從 expected_ptr 起算的可用 lane。
+        // 兩次都從高往低掃描，最後留下的就是範圍內編號最小的空閒 lane。
         winner = -1;
         want_valid = '0;
         if (received < job_count) begin
@@ -453,7 +427,15 @@ module tb_task_scheduler #(parameter integer N = 4);
         if (|want_fire) begin
             used[winner] = 1;
             owner[winner] = received;
-            due[winner] = cycle + latency(received) + 1;
+            // 偶數 ID 依除以 4 的餘數等待 9 或 5 拍，奇數等待 1 拍。
+            // 接單當拍只載入倒數器，歸零後的下一個上升沿才可能交付。
+            if (received % 2 != 0)
+                latency = 1;
+            else if (received % 4 != 0)
+                latency = 5;
+            else
+                latency = 9;
+            due[winner] = cycle + latency + 1;
             if (dynamic_mode) begin
                 expected_ptr = (winner + 1) % N;
                 if (expected_ptr == 0) wrapped = 1;
@@ -468,7 +450,12 @@ module tb_task_scheduler #(parameter integer N = 4);
 
     task automatic stub_frame(input bit mode, input integer count, input bit abort_run);
         job_count = count;
-        test_name = abort_run ? "abort" : (count == 8 ? "short" : "stress");
+        if (abort_run)
+            test_name = "abort";
+        else if (count == 8)
+            test_name = "short";
+        else
+            test_name = "stress";
         restart(mode);
         cycle = 0;
         seen = '0;
@@ -483,7 +470,7 @@ module tb_task_scheduler #(parameter integer N = 4);
             gap[i] = 0;
         end
         if (abort_run) begin
-            // Stop after one issue, with ID 0 still held by the core.
+            // 刻意在 ID 0 尚未交付時中止。下一幀用 seen 檢查是否殘留舊結果。
             model_step();
             if (received != 1 || completed != 0) fail("expected one pending job");
             rst_n = 0;
@@ -512,7 +499,11 @@ module tb_task_scheduler #(parameter integer N = 4);
         stub_frame(0, 8, 0);
         stub_frame(1, 8, 0);
         for (int s = 0; s < 3; s++) begin
-            seed = s == 0 ? 7 : (s == 1 ? 42 : 2026);
+            case (s)
+                0: seed = 7;
+                1: seed = 42;
+                2: seed = 2026;
+            endcase
             for (int m = 0; m < 2; m++) begin
                 stub_frame(m, 4096, 1);
                 stub_frame(m, 4096, 0);
@@ -523,29 +514,23 @@ module tb_task_scheduler #(parameter integer N = 4);
 
     // ==================== Watchdog ====================
 
-    // Per-frame bounds below are tighter than this global clock watchdog.
+    // model_step 另有較短的單幀期限，這裡涵蓋整個測試流程。
     initial begin
-
         repeat (1000000) @(posedge clk);
         fail("watchdog timeout");
-
     end
-
 
     // ==================== 主測試流程 ====================
 
     initial begin
-
         frame = 0;
         seed = 0;
         // T1 使用固定的四核心測試情境
         if (N == 4) begin
-
             // 執行靜態排程阻塞測試
             run_t1(0);
 
             run_t1(1);
-
         end
 
         // 執行完整靜態排程測試（支援 1、2、4 Cores）
@@ -556,7 +541,6 @@ module tb_task_scheduler #(parameter integer N = 4);
 
         // 所有測試通過，正常結束模擬
         $finish;
-
     end
 
 endmodule
