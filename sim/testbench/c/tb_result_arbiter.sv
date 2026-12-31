@@ -73,7 +73,7 @@ module arb_case #(parameter N=4)(output reg done=0);
    for(i=0;i<N;i=i+1) if(count[i]!=4096/N) $fatal(1,"FAIL arb counts");
    $display("PASS suite=c case=C04_N%0d seed=%0d expected=4096 observed=%0d errors=0 max_wait=%0d",N,seed,got,max_wait);
   end
-  @(negedge clk); arb_ready=0; check_edge(); // reset while locked
+  arb_ready=0; check_edge(); // reset while locked
   reset_model(); core_result_valid=1; core_result_data[0+:48]=48'hfedcba; arb_ready=1; check_edge();
   @(negedge clk); core_result_valid=0; start=1; @(posedge clk);
   @(negedge clk); start=0; ptr=0; hold_lane=-1; core_result_valid={N{1'b1}}; check_edge();
