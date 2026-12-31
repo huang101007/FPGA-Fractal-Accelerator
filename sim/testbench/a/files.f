@@ -1,6 +1,13 @@
 rtl/scheduler/task_scheduler.v
 rtl/control/render_ctrl.v
 rtl/control/axi_lite_regs.v
+rtl/core/mandelbrot_core.v
+rtl/arbiter/result_arbiter.v
+rtl/fifo/result_fifo.v
+rtl/fifo/result_sink.v
+rtl/coord_gen/coord_gen.v
+rtl/top/mb_top.v
+sim/testbench/a/tb_mb_top.sv
 sim/stub/a/stub_task_source.sv
 sim/stub/a/stub_variable_core.sv
 sim/stub/a/stub_sink.sv

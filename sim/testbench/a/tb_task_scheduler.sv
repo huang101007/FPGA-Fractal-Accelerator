@@ -185,7 +185,7 @@ module tb_task_scheduler #(parameter integer N = 4);
         start = 0;
     endtask
 
-    // ==================== T1：靜態與動態排程比較 ====================
+    // ==================== 靜態與動態排程比較 ====================
 
     task automatic run_t1(input bit mode);
 
@@ -525,7 +525,7 @@ module tb_task_scheduler #(parameter integer N = 4);
     initial begin
         frame = 0;
         seed = 0;
-        // T1 使用固定的四核心測試情境
+        // 用四顆 Core 比較同一筆任務在兩種排程模式下的派工結果。
         if (N == 4) begin
             // 執行靜態排程阻塞測試
             run_t1(0);

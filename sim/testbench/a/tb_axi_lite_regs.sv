@@ -24,8 +24,8 @@ module tb_axi_lite_regs #(parameter integer N = 4);
     bit [64*N-1:0] core_work_cycles, core_wait_cycles;
     bit [32*N-1:0] core_jobs;
 
-    // A-06 先用已知數值驗證 Register Map。A-07 將 integrated 設為 1，
-    // 切換到 render_ctrl 的即時計數，兩階段共用同一個 AXI Master。
+    // 先用已知數值驗證 Register Map，再將 integrated 設為 1，
+    // 讓同一個 AXI Master 改讀 render_ctrl 的即時計數。
     bit integrated, stop_sink, stop_last, release_at_commit;
     wire c_busy, c_done, c_all;
     wire [31:0] c_issued, c_completed;
@@ -46,7 +46,7 @@ module tb_axi_lite_regs #(parameter integer N = 4);
         .core_jobs(integrated ? c_jobs : core_jobs), .*
     );
 
-    // M2 用 Source、可變延遲 Core 和兩格 Queue 模擬資料路徑。
+    // 用 Source、可變延遲 Core 和兩格 Queue 模擬資料路徑。
     // soft_reset 只清除資料路徑，AXI 仍須完成當前的 B Channel 回應。
     wire path_rst_n = integrated && rst_n && !soft_reset;
     wire task_valid, task_ready;
@@ -62,7 +62,7 @@ module tb_axi_lite_regs #(parameter integer N = 4);
     wire fifo_full = q == 2;
     wire head_valid = q != 0;
     wire last_pending = head_valid && c_completed+1 == total_pixels;
-    // ET 測試刻意卡住最後一筆，讓它與另一個 START 的 write_commit 同拍。
+    // 刻意暫停最後一筆交付，讓它與另一個 START 的 write_commit 同拍。
     wire release_last = release_at_commit && dut.write_commit;
     wire sink_accepts = (stop_last && last_pending) ? release_last : sink_ready[0];
     wire head_ready = !stop_sink && sink_accepts;
@@ -709,7 +709,7 @@ module tb_axi_lite_regs #(parameter integer N = 4);
         test_busy();
         test_et();
         for (int phase = 0; phase < 7; phase++) test_reset(phase);
-        // 5 limits + 1 busy + 3 ET/restart + 7 grid12 recoveries.
+        // 預期完成 16 幀，包含 5 幀邊界測試、1 幀忙碌測試、3 幀收尾與重啟、7 幀重置後復原。
         if (covered_errors !== 6'b111111 || collisions != 1 || soft_resets != 1 ||
             finished != 16 || finished != completed_checks || starts != finished+5)
             fail($sformatf("M2 expected 16 completed, 5 aborted, 1 collision; actual=%0d/%0d/%0d",

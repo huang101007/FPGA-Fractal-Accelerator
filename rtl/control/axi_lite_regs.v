@@ -145,7 +145,7 @@ module axi_lite_regs #(
                               !coords_ok    ? 8'd5 :
                                               8'd0;
 
-    // write_commit 當拍直接產生控制脈衝。若 START 與最後一筆像素交付（ET）同拍，
+    // write_commit 當拍直接產生控制脈衝。若 START 與最後一筆像素交付同拍，
     // 上升沿前 busy 仍為 1，因此拒絕這次 START，不能直接覆蓋舊幀的統計。
     assign start = rst_n && !busy && command == CMD_START && !error_code && !config_error;
     assign soft_reset = rst_n && !busy && command == CMD_RESET;

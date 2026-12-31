@@ -1,4 +1,4 @@
-// Static and round-robin task dispatch (I4.5, I5.2)
+// 靜態模式依 Pixel ID 指派 Core，動態模式以 Round-Robin 選擇空閒的 Core。
 `timescale 1ns / 1ps
 
 module task_scheduler #(
