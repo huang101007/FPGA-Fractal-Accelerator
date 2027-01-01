@@ -84,6 +84,12 @@ def parse_summary(log,suite):
     return summaries
 
 def execute(command,cwd,timeout):
+    # Windows 的批次檔會把未加引號的等號拆開，讓 XSim 收不到完整參數。
+    if os.name == "nt" and command[0] == "cmd.exe" and "-testplusarg" in command:
+        command = " ".join(
+            f'"{arg}"' if "=" in arg else subprocess.list2cmdline([arg])
+            for arg in command
+        )
     try:
         p=subprocess.run(command,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                          text=True,errors="replace",timeout=timeout)
@@ -109,7 +115,7 @@ def run_sim(root,suite,seed,long=False,output=None,timeout=120,*,runner=execute,
     record={"source":"real RTL simulation","suite":suite,"seed":seed,"long":long,
             "commands":[],"tops":[],"status":"NOT_RUN","output":str(out)}
     def save(): (out/"report.json").write_text(json.dumps(record,indent=2)+"\n",encoding="utf-8")
-    def command(stage,argv,cwd):
+    def command(stage,argv,cwd,expected_failure=None):
         item={"stage":stage,"argv":argv,"cwd":str(cwd)}
         record["commands"].append(item)
         try: code,log,timed=runner(argv,cwd,timeout)
@@ -119,6 +125,14 @@ def run_sim(root,suite,seed,long=False,output=None,timeout=120,*,runner=execute,
         path.write_text(log,encoding="utf-8")
         item.update(exit_code=code,timed_out=timed,log=path.name)
         if timed: raise SimulationError(stage,"timeout")
+        if expected_failure:
+            # 只有監測器指出預期的第一個錯誤才算成功，工具崩潰或其他失敗不能抵銷。
+            failures = [line for line in log.splitlines() if FAIL.match(line.strip())]
+            marker = f"FAIL suite=system reason={expected_failure} "
+            if not failures or not failures[0].startswith(marker) or "PASS suite=" in log:
+                raise SimulationError(stage, f"expected rejection: {expected_failure}")
+            item["rejected_as_expected"] = expected_failure
+            return log
         if code!=0: raise SimulationError(stage,f"exit code {code}")
         if any(FAIL.match(line.strip()) for line in log.splitlines()):
             raise SimulationError(stage,"failure marker in output")
@@ -130,6 +144,26 @@ def run_sim(root,suite,seed,long=False,output=None,timeout=120,*,runner=execute,
         record["sources"]=[str(p.relative_to(root)) for p in sources]
         record["selected_tops"]=tops
         if missing: raise SimulationError("tools","missing "+", ".join(missing),"NOT_RUN")
+        if suite == "system":
+            import random
+            from scripts.verify.run import SHAPES, GridConfig, frame_vectors, generate_grid12
+            vectors = out / "vectors"
+            generate_grid12(vectors / "grid12")
+            cases = dict(SHAPES)
+            if long:
+                # 只改起點及迭代上限，讓每個種子都有可回放的非方形圖。
+                rng = random.Random(seed)
+                sample = GridConfig(17, 13, rng.randint(-1500000, 0),
+                                    rng.randint(-1000000, 0), 65536, 65536,
+                                    rng.randint(16, 64))
+                cases["sample"] = sample
+                (vectors / "sample.hex").write_text(
+                    f"{sample.x_min & 0xffffff:06x} {sample.y_min & 0xffffff:06x} {sample.max_iter:06x}\n",
+                    encoding="ascii")
+            record["vectors"] = {}
+            for name, config in cases.items():
+                record["vectors"][name] = frame_vectors(vectors / name, config,
+                                                        check=name == "grid12")
         # Do not claim seeded/long validation for a fixed directed TB.
         for top in tops:
             src=next(p for p in sources if p.stem==top)
@@ -148,6 +182,13 @@ def run_sim(root,suite,seed,long=False,output=None,timeout=120,*,runner=execute,
             content=src.read_text(encoding="utf-8-sig")
             seeded=bool(re.search(r'\$value\$plusargs\s*\(\s*"SEED=',content))
             argv=tool_command(tools["xsim"])+[top+"_snapshot","-runall"]
+            # 真核預設只跑定向案例，隨機點另開一次模擬，避免把固定案例當成種子覆蓋。
+            if suite == "b" and top == "tb_mandelbrot_core":
+                from scripts.verify.run import random_suite
+                directed = command("directed", argv.copy(), out)
+                record["directed"] = parse_summary(directed, suite)
+                record["points"] = random_suite(out / "points", seed)
+                argv += ["-testplusarg", "POINTS=points/points.csv"]
             if seeded: argv+=["-testplusarg",f"SEED={seed}"]
             if long: argv+=["-testplusarg","LONG"]
             log=command("run",argv,out)
@@ -155,6 +196,10 @@ def run_sim(root,suite,seed,long=False,output=None,timeout=120,*,runner=execute,
             if seeded and not any(str(seed) in s["seed"].split(",") for s in summaries):
                 raise SimulationError("summary",f"{top}: requested seed missing in summary")
             record["tops"].append({"top":top,"seed_applied":seeded,"summaries":summaries})
+            if suite == "system" and top == "tb_mb_system":
+                for fault in ("DUPLICATE_ID", "MISSING_ID", "VALUE_MISMATCH", "ID_RANGE", "TIMEOUT"):
+                    command(f"inject-{fault}", argv + ["-testplusarg", f"INJECT={fault}"],
+                            out, expected_failure=fault)
         record["status"]="PASS"
     except SimulationError as exc:
         record.update(status=exc.status,stage=exc.stage,detail=str(exc))

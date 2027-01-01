@@ -1,0 +1,11 @@
+rtl/control/axi_lite_regs.v
+rtl/control/render_ctrl.v
+rtl/coord_gen/coord_gen.v
+rtl/scheduler/task_scheduler.v
+rtl/core/mandelbrot_core.v
+rtl/arbiter/result_arbiter.v
+rtl/fifo/result_fifo.v
+rtl/fifo/result_sink.v
+rtl/top/mb_top.v
+sim/testbench/system/scoreboard.sv
+sim/testbench/system/tb_mb_system.sv
