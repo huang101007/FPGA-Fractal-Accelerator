@@ -2,7 +2,7 @@
 `default_nettype none
 
 // 只模擬外部 AXI Master 與 BRAM。從座標產生到寫回都使用正式 RTL。
-module tb_mb_top;
+module tb_mb_top #(parameter integer N = 1, D = 64);
     bit clk, rst_n;
     always #5 clk = ~clk;
 
@@ -24,9 +24,9 @@ module tb_mb_top;
     wire m_axis_tlast, m_axis_tvalid;
 
     mb_top #(
-        .NUM_CORES(1),
+        .NUM_CORES(N),
         .CORE_W(24),
-        .FIFO_DEPTH(64),
+        .FIFO_DEPTH(D),
         .USE_DMA(0)
     ) dut (
         .clk(clk),
@@ -76,14 +76,20 @@ module tb_mb_top;
     bit active, complete;
     longint unsigned deadline;
 
-    wire issue = dut.core_task_valid[0] && dut.core_task_ready[0];
-    wire result_fire = dut.core_result_valid[0] && dut.core_result_ready[0];
+    int jobs [0:N-1], working [0:N-1], waiting [0:N-1], pending [0:N-1];
+    int dispatch_ptr, seed, collisions, simultaneous;
+    int arb_ptr, queued_id, hold_cycles;
+    bit expected_mode;
+    wire [N-1:0] accepts = dut.core_task_valid & dut.core_task_ready;
+    wire [N-1:0] releases = dut.core_result_valid & dut.core_result_ready;
+    wire issue = |accepts;
+    wire result_fire = |releases;
     wire push = dut.arb_valid && dut.arb_ready;
     wire pop = dut.head_valid && dut.head_ready;
 
     task automatic fail(input string reason);
-        $display("FAIL suite=a case=%s spec=RC1-v3 seed=N/A frame=%0d cycle=%0d lane=0",
-                 image, frame, cycles);
+        $display("FAIL suite=a case=%s spec=RC1-v3 seed=%0d frame=%0d cycle=%0d N=%0d D=%0d mode=%b",
+                 image, seed, frame, cycles, N, D, expected_mode);
         // 同一拍可能同時派工和寫回，需分別列出各段的 ID 和有效旗標。
         $display("ID task=%h core=%h arb=%h head=%h valid=%b%b%b%b",
                  dut.task_data[79:48], dut.core_result_data[47:16], dut.arb_data[47:16],
@@ -93,7 +99,8 @@ module tb_mb_top;
         $display("head valid/ready=%b/%b fifo=%0d expected issued/completed=%0d/%0d actual=%0d/%0d",
                  dut.head_valid, dut.head_ready, dut.fifo.count, sent, stored,
                  dut.issued_pixels, dut.completed_pixels);
-        $fatal(1, "%s. Replay: xsim a09 -testplusarg VECTORS=%s -R", reason, vector_dir);
+        $display("accepts=%b releases=%b dispatch_ptr=%0d arb_ptr=%0d", accepts,releases,dispatch_ptr,arb_ptr);
+        $fatal(1, "%s. Replay using the command at the start of the run log", reason);
     endtask
 
     // 下降沿驅動，下一個上升沿取樣。AW 和 W 同時提出，分別在握手後撤下。
@@ -122,7 +129,8 @@ module tb_mb_top;
 
     // 每拍先讀取上升沿前的握手，獨立推算計數器，再等 DUT 的暫存器更新。
     always @(posedge clk) begin : monitor
-        int id;
+        int id, target, winner, sum_jobs;
+        logic [N-1:0] grant;
         bit last_write;
         last_write = 0;
         if ({m_axis_tvalid, m_axis_tlast, m_axis_tkeep, m_axis_tdata} !== '0)
@@ -158,6 +166,18 @@ module tb_mb_top;
             if (dut.start) begin
                 pixels = next_pixels;
                 if (active || dut.total_pixels !== pixels) fail("unexpected START or size");
+                if (dut.dynamic_mode !== expected_mode) fail("MODE");
+                dispatch_ptr = 0;
+                collisions = 0;
+                simultaneous = 0;
+                arb_ptr = 0;
+                hold_cycles = 0;
+                for (int i=0; i<N; i++) begin
+                    jobs[i] = 0;
+                    working[i] = 0;
+                    waiting[i] = 0;
+                    pending[i] = -1;
+                end
                 frame++;
                 active = 1;
                 complete = 0;
@@ -180,8 +200,33 @@ module tb_mb_top;
             end else if (active) begin
                 cycles++;
                 if (cycles > deadline) fail("frame timeout");
-                if (dut.core_computing[0]) work++;
-                if (dut.core_result_valid[0] && !dut.core_result_ready[0]) waits++;
+                // Each lane holds at most one task until the arbiter accepts its result.
+                if ($countones(dut.core_result_valid) > 1) begin
+                    collisions++;
+                    $fdisplay(trace_file,"%0d,%0d,collision,-,%h,%b",frame,cycles,dut.core_result_data,dut.core_result_valid);
+                end
+                if (push && pop) simultaneous++;
+                winner = -1;
+                for (int i=0; i<N; i++) begin
+                    if (dut.core_computing[i]) begin
+                        working[i]++;
+                        work++;
+                    end
+                    if (dut.core_result_valid[i]) begin
+                        if (pending[i] < 0 || dut.core_result_data[48*i+:48] !== results[pending[i]])
+                            fail($sformatf("lane %0d expected result ID=%0d",i,pending[i]));
+                        if (!dut.core_result_ready[i]) begin
+                            waiting[i]++;
+                            waits++;
+                        end
+                    end
+                    if (winner < 0 && dut.core_result_valid[(arb_ptr+i)%N])
+                        winner = (arb_ptr+i)%N;
+                end
+                grant = 0;
+                if (winner >= 0) grant[winner] = 1;
+                if (dut.core_result_ready !== grant || dut.arb_valid !== (winner >= 0))
+                    fail("arbiter priority");
                 if (dut.task_valid && !dut.task_ready) stalls++;
                 if (dut.fifo_full) full_cycles++;
                 if (dut.head_valid && !dut.head_ready) blocked++;
@@ -191,42 +236,60 @@ module tb_mb_top;
                 if (dut.task_valid && dut.task_data !== tasks[sent])
                     fail($sformatf("Task expected=%h", tasks[sent]));
                 if (cycles == 1 && !issue) fail("missing first issue");
+                // Static holds its assigned lane. Dynamic skips busy lanes from the last grant.
+                target = sent % N;
+                if (expected_mode) begin
+                    target = -1;
+                    for (int i=0; i<N; i++)
+                        if (target < 0 && dut.core_task_ready[(dispatch_ptr+i)%N])
+                            target = (dispatch_ptr+i)%N;
+                end
+                grant = 0;
+                if (dut.task_valid && target >= 0) grant[target] = 1;
+                if (dut.core_task_valid !== grant || accepts !== (grant & dut.core_task_ready))
+                    fail("scheduler lane");
+                if (image == "hold" && sent == N && !issue && !dut.core_task_ready[0] &&
+                    $countones(dut.core_task_ready) == N-1)
+                    hold_cycles++;
                 if (issue) begin
-                    if (dut.core_task_data !== tasks[sent] || tasks[sent][79:48] !== sent)
-                        fail($sformatf("lane Task expected=%h", tasks[sent]));
-                    $fdisplay(trace_file, "%0d,%0d,issue,%0d,%h", frame, cycles, sent, dut.core_task_data);
+                    if (dut.core_task_data[80*target+:80] !== tasks[sent] ||
+                        tasks[sent][79:48] !== sent || pending[target] != -1)
+                        fail($sformatf("lane %0d Task expected=%h",target,tasks[sent]));
+                    $fdisplay(trace_file, "%0d,%0d,issue,%0d,%h,%0d", frame, cycles, sent, dut.task_data,target);
+                    if (expected_mode) dispatch_ptr = (target+1)%N;
+                    pending[target] = sent;
+                    jobs[target]++;
                     issued[sent] = 1;
                     sent++;
                     last_issue = cycles;
                 end
 
-                // 單核依派工順序回傳，仲裁器在同一次握手將完整 Result 送入 FIFO。
                 if (result_fire) begin
-                    if (returned >= sent || dut.core_result_data !== results[returned])
-                        fail($sformatf("Core ID=%0d expected=%h actual=%h",
-                                       returned, results[returned], dut.core_result_data));
-                    if (dut.arb_data !== dut.core_result_data)
-                        fail($sformatf("Arbiter expected=%h", dut.core_result_data));
-                    $fdisplay(trace_file, "%0d,%0d,core,%0d,%h", frame, cycles, returned, dut.core_result_data);
-                    $fdisplay(trace_file, "%0d,%0d,push,%0d,%h", frame, cycles, returned, dut.arb_data);
+                    id = pending[winner];
+                    if (dut.arb_data !== results[id]) fail("arbiter payload");
+                    $fdisplay(trace_file, "%0d,%0d,core,%0d,%h,%0d",frame,cycles,id,dut.arb_data,winner);
+                    $fdisplay(trace_file, "%0d,%0d,push,%0d,%h,%0d",frame,cycles,id,dut.arb_data,winner);
+                    pending[winner] = -1;
+                    arb_ptr = (winner+1)%N;
                     returned++;
                 end
 
                 // 先檢查完整 ID，再看低 16 位地址，避免截位掩蓋越界。
                 if (pop) begin
                     id = dut.head_data[47:16];
-                    if (queued != 1 || id != stored || id >= pixels || !issued[id] || seen[id])
+                    if (queued != 1 || id !== queued_id || id >= pixels || !issued[id] || seen[id])
                         fail("unexpected FIFO head or duplicate ID");
                     if (dut.head_data !== results[id] || bram_addr !== id[15:0] ||
                         bram_wdata !== {16'd0, results[id][15:0]})
                         fail($sformatf("BRAM expected ID=%0d Result=%h", id, results[id]));
-                    $fdisplay(trace_file, "%0d,%0d,pop,%0d,%h", frame, cycles, id, dut.head_data);
-                    $fdisplay(trace_file, "%0d,%0d,write,%0d,%h", frame, cycles, bram_addr, bram_wdata);
+                    $fdisplay(trace_file, "%0d,%0d,pop,%0d,%h,-", frame, cycles, id, dut.head_data);
+                    $fdisplay(trace_file, "%0d,%0d,write,%0d,%h,-", frame, cycles, bram_addr, bram_wdata);
                     memory[bram_addr] = bram_wdata;
                     seen[id] = 1;
                     stored++;
                     if (stored == 1) first_write = cycles;
                 end
+                if (push) queued_id = dut.arb_data[47:16];
                 queued = queued + push - pop;
                 if (stored == pixels) begin
                     last_write = 1;
@@ -238,34 +301,49 @@ module tb_mb_top;
             // 同一拍可同時派工和寫回。未交付的像素只可能留在 Core 或 FIFO。
             #1;
             // AW 和 W 收齊後，軟重置可能已拉低 Ready，下一個上升沿才會清除狀態。
-            if (dut.path_rst_n &&
-                $onehot({dut.core_task_ready[0], dut.core_computing[0], dut.core_result_valid[0]}) !== 1'b1)
-                fail("Core state");
+            sum_jobs = 0;
+            for (int i=0; i<N; i++) begin
+                if (dut.path_rst_n &&
+                    $onehot({dut.core_task_ready[i],dut.core_computing[i],dut.core_result_valid[i]}) !== 1'b1)
+                    fail("Core state");
+                sum_jobs += jobs[i];
+                if ((active || complete) && (dut.core_jobs[32*i+:32] !== jobs[i] ||
+                    dut.core_work_cycles[64*i+:64] !== working[i] ||
+                    dut.core_wait_cycles[64*i+:64] !== waiting[i]))
+                    fail($sformatf("lane %0d counters",i));
+                if (last_write) begin
+                    if (pending[i] != -1 || working[i]+waiting[i]+jobs[i] > cycles)
+                        fail("lane not drained");
+                    if (image == "grid12" && !expected_mode && jobs[i] != 12/N)
+                        fail("grid distribution");
+                    $display("LANE frame=%0d lane=%0d jobs=%0d work=%0d wait=%0d",frame,i,jobs[i],working[i],waiting[i]);
+                end
+            end
             if (dut.busy !== active || dut.done !== complete)
                 fail("busy/done must change on the last write");
             if (active || complete) begin
-                if (dut.issued_pixels !== sent || dut.core_jobs !== sent ||
+                if (dut.issued_pixels !== sent || sum_jobs != sent ||
                     dut.completed_pixels !== stored || dut.all_issued !== (sent == pixels))
                     fail("pixel counters or all_issued");
-                if (dut.cycle_count !== cycles || dut.core_work_cycles !== work ||
-                    dut.core_wait_cycles !== waits || dut.sched_stalls !== stalls ||
+                if (dut.cycle_count !== cycles || dut.sched_stalls !== stalls ||
                     dut.fifo_full_cycles !== full_cycles || dut.out_stalls !== blocked)
                     fail("cycle counters");
                 if (dut.fifo.count !== queued || queued > 1 || blocked != 0 || full_cycles != 0)
                     fail("BRAM path occupancy or stall");
                 if (stored > sent || sent > pixels ||
-                    sent - stored !== queued + dut.core_computing[0] + dut.core_result_valid[0])
+                    sent - stored !== queued + $countones(dut.core_computing) + $countones(dut.core_result_valid))
                     fail("pixel conservation");
             end
 
             // 每幀只掃描有效範圍。即使舊值恰好相同，缺少寫入仍會被 seen 抓到。
             if (last_write) begin
-                if (returned != pixels || queued != 0 || work + waits + sent > cycles)
+                if (returned != pixels || queued != 0)
                     fail("incomplete drain or negative idle");
                 for (int i = 0; i < pixels; i++) begin
                     if (!seen[i] || memory[i] !== {16'd0, results[i][15:0]})
                         fail($sformatf("missing or incorrect word %0d", i));
                 end
+                $display("FLOW frame=%0d collision=%0d simultaneous=%0d",frame,collisions,simultaneous);
                 finished++;
                 total_writes += stored;
                 $display("DONE frame=%0d writes=%0d last=%0d cycles=%0d work=%0d wait=%0d stalls=%0d full=%0d out=%0d first_latency=%0d drain=%0d",
@@ -322,6 +400,7 @@ module tb_mb_top;
     );
         string directory;
         image = name;
+        expected_mode = dynamic_mode;
         next_pixels = width * height;
         directory = {vector_dir, "/t2/", name};
         for (int i = 0; i < next_pixels; i++) begin
@@ -353,12 +432,14 @@ module tb_mb_top;
     initial begin
         logic [31:0] old_tail;
         time last_edge;
+        logic [63:0] schedule [0:99];
+        string schedule_file;
         bit full_run;
         full_run = $value$plusargs("VECTORS=%s", vector_dir);
         image = "reset";
         trace_file = $fopen("events.csv", "w");
         if (!trace_file) fail("cannot open events.csv");
-        $fdisplay(trace_file, "frame,cycle,event,id,payload");
+        $fdisplay(trace_file, "frame,cycle,event,id,payload,lane");
         for (int i = 0; i < 65536; i++)
             memory[i] = 32'ha5000000 + i;
 
@@ -380,6 +461,36 @@ module tb_mb_top;
             $finish;
         end
 
+        if ($test$plusargs("STATIC")) begin
+            configure_grid(0);
+            start_and_check();
+            configure("hold",5,1,0,0,786432,0,64,0);
+            start_and_check();
+            if (N > 1 && hold_cycles < 32) fail("insufficient head-of-line blocking");
+            $display("HOLD n=%0d cycles=%0d",N,hold_cycles);
+            $fclose(trace_file);
+            if (finished != 4 || total_writes != 19) fail("static totals");
+            $display("PASS suite=a case=static seed=N/A expected=19 observed=%0d errors=0",total_writes);
+            $finish;
+        end
+
+        if ($value$plusargs("LONG_SEED=%d",seed)) begin
+            if (N != 4 || D != 2) fail("long configuration");
+            schedule_file = $sformatf("%s/%0d.hex",vector_dir,seed);
+            $readmemh(schedule_file,schedule);
+            for (int i=0; i<100; i++) begin
+                if ($isunknown(schedule[i])) fail("missing stimulus");
+                configure($sformatf("s%0d_%0d",seed,i),17,13,
+                          $signed(schedule[i][63:40]),$signed(schedule[i][39:16]),
+                          65536,65536,schedule[i][15:0],i%2);
+                start_and_check();
+            end
+            $fclose(trace_file);
+            if (finished != 102 || total_writes != 22102) fail("long totals");
+            $display("PASS suite=a case=alternating seed=%0d expected=22100 observed=%0d errors=0",seed,total_writes-2);
+            $finish;
+        end
+
         for (int mode = 0; mode <= 1; mode++) begin
             // 依序傳入寬、高、起點、步長、迭代上限與排程模式。
             configure_grid(mode);
@@ -398,6 +509,18 @@ module tb_mb_top;
             configure("1x1", 1, 1, 1048576, 0, 0, 0, 8, mode);
             start_and_check();
             if (memory[65535] !== old_tail) fail("small frame changed old tail");
+        end
+
+        if ($test$plusargs("MATRIX")) begin
+            // Reverse the order with identical input on the same elaborated DUT.
+            configure_grid(1);
+            start_and_check();
+            configure_grid(0);
+            start_and_check();
+            $fclose(trace_file);
+            if (finished != 16 || total_writes != 131598) fail("matrix totals");
+            $display("PASS suite=a case=matrix seed=N/A expected=131598 observed=%0d errors=0",total_writes);
+            $finish;
         end
 
         // 最後一筆進入 FIFO 後，讓 AW/W 在寫回當拍被接收。
@@ -457,7 +580,7 @@ module tb_mb_top;
 
     // 額外限制整場模擬時間，涵蓋 AXI 未回應或 START 未生效的情況。
     initial begin
-        repeat (2000000) @(posedge clk);
+        repeat ($test$plusargs("LONG_SEED") ? 12000000 : 2000000) @(posedge clk);
         fail("timeout");
     end
 endmodule

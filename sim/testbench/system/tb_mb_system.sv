@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module tb_mb_system;
+module tb_mb_system #(parameter integer N=1, D=64);
     bit clk = 0, rst_n = 0;
     always #5 clk = ~clk;
 
@@ -17,7 +17,7 @@ module tb_mb_system;
     integer seed, expected_total = 0;
     string injection;
 
-    mb_top #(.NUM_CORES(1), .CORE_W(24), .FIFO_DEPTH(64), .USE_DMA(0)) dut (
+    mb_top #(.NUM_CORES(N), .CORE_W(24), .FIFO_DEPTH(D), .USE_DMA(0)) dut (
         .clk(clk), .rst_n(rst_n),
         .s_axi_awaddr(awaddr), .s_axi_awprot(3'b0), .s_axi_awvalid(awvalid), .s_axi_awready(awready),
         .s_axi_wdata(wdata), .s_axi_wstrb(4'hf), .s_axi_wvalid(wvalid), .s_axi_wready(wready),
@@ -29,10 +29,10 @@ module tb_mb_system;
         .m_axis_tkeep(), .m_axis_tlast(), .m_axis_tdata()
     );
 
-    scoreboard monitor (
+    scoreboard #(.N(N),.D(D)) monitor (
         .clk(clk), .rst_n(dut.path_rst_n), .start(dut.start), .busy(dut.busy),
         .done(dut.done), .all_issued(dut.all_issued),
-        .task_valid(dut.task_valid), .task_ready(dut.task_ready), .task_data(dut.task_data),
+        .dynamic_mode(dut.dynamic_mode), .task_valid(dut.task_valid), .task_ready(dut.task_ready), .task_data(dut.task_data),
         .lane_valid(dut.core_task_valid), .lane_ready(dut.core_task_ready),
         .lane_data(dut.core_task_data), .computing(dut.core_computing),
         .result_valid(dut.core_result_valid), .result_ready(dut.core_result_ready),
@@ -94,6 +94,7 @@ module tb_mb_system;
     endtask
 
     task automatic configure(input string name, input integer w,h,x,y,dx,dy,m,mode);
+        monitor.expected_mode = mode;
         monitor.load_frame(name,w*h,m);
         wr('h010,w);
         wr('h014,h);
@@ -136,11 +137,13 @@ module tb_mb_system;
         rd('h04c,0);
         rd('h050,0);
         rd('h054,0);
-        rd('h100,monitor.pixels);
-        rd('h104,monitor.working);
-        rd('h108,monitor.working >> 32);
-        rd('h10c,monitor.blocked);
-        rd('h110,monitor.blocked >> 32);
+        for (int i=0; i<N; i++) begin
+            rd('h100+32*i,monitor.counts[i]);
+            rd('h104+32*i,monitor.working[i]);
+            rd('h108+32*i,monitor.working[i] >> 32);
+            rd('h10c+32*i,monitor.blocked[i]);
+            rd('h110+32*i,monitor.blocked[i] >> 32);
+        end
     endtask
 
     task automatic run_frame;
@@ -159,13 +162,45 @@ module tb_mb_system;
     endtask
 
     initial begin
-        if (!$value$plusargs("SEED=%d",seed)) $fatal(1,"FAIL missing SEED");
+        logic [63:0] schedule [0:99];
+        string schedule_file;
+        bit alternating;
+        alternating = $value$plusargs("LONG_SEED=%d",seed);
+        if (!alternating && !$value$plusargs("SEED=%d",seed)) $fatal(1,"FAIL missing SEED");
         if (!$value$plusargs("INJECT=%s",injection)) injection = "";
         monitor.seed = seed;
         monitor.injection = injection;
         reset_bus();
         rd('h058,32'h4d420100);
-        rd('h00c,32'h00801801);
+        rd('h00c,(D << 17) | 'h1800 | N);
+        if (alternating) begin
+            if (N != 4 || D != 2) monitor.fail("CONFIG",4,N);
+            schedule_file = $sformatf("vectors/%0d.hex",seed);
+            $readmemh(schedule_file,schedule);
+            for (int i=0; i<100; i++) begin
+                if ($isunknown(schedule[i])) monitor.fail("STIMULUS",i,0);
+                configure($sformatf("s%0d_%0d",seed,i),17,13,
+                          $signed(schedule[i][63:40]),$signed(schedule[i][39:16]),
+                          65536,65536,schedule[i][15:0],i%2);
+                run_frame();
+            end
+            if (monitor.finished != 100 || monitor.total != 22100 || expected_total != monitor.total)
+                monitor.fail("TOTAL",22100,monitor.total);
+            $display("PASS suite=system case=alternating seed=%0d expected=22100 observed=%0d errors=0 frames=100",seed,monitor.total);
+            $finish;
+        end
+        if ($test$plusargs("MATRIX")) begin
+            for (int mode=0; mode<2; mode++) begin
+                configure("grid12",4,3,-2097152,-1048576,1048576,1048576,8,mode);
+                run_frame();
+                configure("17x13",17,13,2097152,-1572864,-262144,262144,16,mode);
+                run_frame();
+            end
+            if (monitor.finished != 4 || monitor.total != 466 || expected_total != monitor.total)
+                monitor.fail("TOTAL",466,monitor.total);
+            $display("PASS suite=system case=matrix seed=N/A expected=466 observed=%0d errors=0 N=%0d D=%0d",monitor.total,N,D);
+            $finish;
+        end
         grid();
         run_frame();
         if (injection != "") $fatal(1,"FAIL injection not detected");
@@ -289,7 +324,7 @@ module tb_mb_system;
 
     // AXI 回應或測試前置狀態若永遠沒出現，仍有全場上限。
     initial begin
-        repeat (3000000) @(posedge clk);
+        repeat ($test$plusargs("LONG_SEED") ? 12000000 : 3000000) @(posedge clk);
         monitor.fail("BUS_TIMEOUT",0,1);
     end
 endmodule

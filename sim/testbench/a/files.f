@@ -14,3 +14,4 @@ sim/stub/a/stub_sink.sv
 sim/testbench/a/tb_task_scheduler.sv
 sim/testbench/a/tb_render_ctrl.sv
 sim/testbench/a/tb_axi_lite_regs.sv
+sim/testbench/a/tb_final_stall.sv
