@@ -71,13 +71,25 @@ module arb_case #(parameter N=4)(output reg done=0);
     @(negedge clk); if(arb_ready) core_result_data[winner*48+:48]=core_result_data[winner*48+:48]+N;
    end
    for(i=0;i<N;i=i+1) if(count[i]!=4096/N) $fatal(1,"FAIL arb counts");
+   for(i=0;i<N;i=i+1)
+    $display("COVER C04 N=%0d seed=%0d lane=%0d count=%0d",N,seed,i,count[i]);
    $display("PASS suite=c case=C04_N%0d seed=%0d expected=4096 observed=%0d errors=0 max_wait=%0d",N,seed,got,max_wait);
+   // The last loop iteration already ended on a falling edge.
+   // Stop accepting now, not at the next falling edge: otherwise a
+   // rising edge between them transfers an uncounted result.
+   arb_ready=0;
+   if(run<3) core_result_valid=0;
   end
-  arb_ready=0; check_edge(); // reset while locked
+  check_edge(); // still valid, no ready: establish lock before reset
+  if(hold_lane<0 || arb_ready!==1'b0)
+   $fatal(1,"FAIL arb reset precondition N=%0d",N);
   reset_model(); core_result_valid=1; core_result_data[0+:48]=48'hfedcba; arb_ready=1; check_edge();
   @(negedge clk); core_result_valid=0; start=1; @(posedge clk);
   @(negedge clk); start=0; ptr=0; hold_lane=-1; core_result_valid={N{1'b1}}; check_edge();
   if(winner!=0) $fatal(1,"FAIL start pointer");
+  @(negedge clk); core_result_valid=0; arb_ready=0;
+  check_edge(); // no phantom transfer after the final check
+  $display("PASS suite=c case=C04_reset_N%0d seed=N/A expected=2 observed=2 errors=0",N);
   done=1;
  end
 endmodule
