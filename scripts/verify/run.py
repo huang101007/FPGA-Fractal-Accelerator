@@ -306,7 +306,18 @@ def main():
     v.add_argument("--case", choices=("grid12","d03",*WINDOWS), required=True)
     v.add_argument("--output", type=Path, default=None)
     v.add_argument("--check", action="store_true", help="Verify existing files without rewriting")
+    sim = sub.add_parser("sim", help="Compile and run XSim suites")
+    sim.add_argument("--suite", choices=("a","b","c","system"), required=True)
+    sim.add_argument("--seed", type=int, choices=(7,42,2026), required=True)
+    sim.add_argument("--long", action="store_true")
+    sim.add_argument("--output", type=Path, default=None)
+    sim.add_argument("--timeout", type=int, default=120)
     args = p.parse_args()
+    if args.command == "sim":
+        from scripts.verify.sim_runner import cli
+        if args.timeout <= 0:
+            p.error("--timeout must be positive")
+        return cli(args,ROOT)
     try:
         if args.case != "grid12":
             base = ROOT.parent / (ROOT.name + "-D03-vectors")
