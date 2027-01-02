@@ -4,7 +4,10 @@
 # AXI 讀回、寫入暫存、命令解碼的其他輸入及運算回授仍按單拍檢查。
 # Vivado 會把部分尺寸與座標暫存器複製到設定檢查的 DSP 輸入端。
 # 只納入 regs 內的這三顆 DSP，不包含 Mandelbrot Core 的任何乘法器。
-set settings [get_cells -hier -regexp {fractal_i/accel/inst/regs/((width|height|x_min|y_min|x_step|y_step|max_iter)_reg\[[0-9]+\]|axis_ok_return2(__0)?|total_pixels)}]
-set consumers [get_cells -hier -regexp {fractal_i/accel/inst/((coords|ctrl|lanes.*|fifo)/.*|regs/error_code_reg\[[0-9]+\])} -filter {IS_SEQUENTIAL == 1}]
+# 展開四核時 Vivado 可能將面積乘法器命名為 total_pixels__0。
+set settings [get_cells -hier -regexp {fractal_i/accel/inst/regs/((width|height|x_min|y_min|x_step|y_step|max_iter)_reg\[[0-9]+\]|axis_ok_return2(__0)?|total_pixels(__0)?)} -filter {IS_SEQUENTIAL == 1}]
+# 多核的輪詢指標與仲裁鎖定只透過 START 看到上述設定，與座標產生器同拍初始化。
+# 此處不包含 AXI 地址、命令、Ready 或授權邏輯的單拍回授。
+set consumers [get_cells -hier -regexp {fractal_i/accel/inst/((coords|ctrl|lanes.*|fifo)/.*|(scheduler|arbiter)/(rr_ptr|locked|locked_sel)_reg(\[[0-9]+\])?|regs/error_code_reg\[[0-9]+\])} -filter {IS_SEQUENTIAL == 1}]
 set_multicycle_path 2 -setup -from $settings -to $consumers
 set_multicycle_path 1 -hold  -from $settings -to $consumers
