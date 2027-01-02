@@ -142,7 +142,7 @@ flowchart TD
 | Timing / Clock Frequency            | 時序是否滿足與可達運作時脈         |
 | Numerical Accuracy                  | 迭代結果差異、MAE 與逸出分類一致率 |
 
-效能數據將於各版本完成並實測後更新，不使用預估數據作為實驗成果。
+單核 V1、V2 的板測結果見[單核上板驗收紀錄](docs/single_core/README.md)，包含逐點比對、連續兩幀與 PL 計時。
 
 ## 7. 開發環境
 
